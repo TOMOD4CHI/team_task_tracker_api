@@ -1,4 +1,10 @@
+from io import BytesIO
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.core.files.uploadedfile import SimpleUploadedFile
+from PIL import Image
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
@@ -8,7 +14,12 @@ User = get_user_model()
 PASSWORD = 'c0rrect-horse-battery'
 
 
-class RegisterTests(APITestCase):
+class AuthAPITestCase(APITestCase):
+    def setUp(self):
+        cache.clear()  # throttle counters outlive a test
+
+
+class RegisterTests(AuthAPITestCase):
     url = '/api/auth/register/'
 
     def register(self, **overrides):
@@ -46,8 +57,9 @@ class RegisterTests(APITestCase):
         self.assertFalse(user.is_staff or user.is_superuser)
 
 
-class SessionTests(APITestCase):
+class SessionTests(AuthAPITestCase):
     def setUp(self):
+        super().setUp()
         self.user = User.objects.create_user('ana', 'Ana@example.com', PASSWORD)
 
     def login(self, email='ana@example.com', password=PASSWORD):
@@ -85,3 +97,29 @@ class SessionTests(APITestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.first_name, 'Ana')
         self.assertEqual(self.user.email, 'ana@example.com')
+
+    def test_profile_picture_size_is_limited(self):
+        buffer = BytesIO()
+        Image.new('RGB', (1, 1)).save(buffer, 'PNG')
+        picture = SimpleUploadedFile('me.png', buffer.getvalue(), 'image/png')
+        self.client.force_authenticate(self.user)
+        with patch('users.serializers.MAX_PICTURE_BYTES', 10):
+            response = self.client.patch('/api/auth/me/', {'profile_picture': picture}, format='multipart')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('profile_picture', response.data)
+
+
+class ThrottleTests(AuthAPITestCase):
+    def post_until_throttled(self, path, limit):
+        """Vary X-Forwarded-For, which must not buy a client extra attempts."""
+        for attempt in range(limit + 1):
+            response = self.client.post(path, {}, HTTP_X_FORWARDED_FOR=f'10.0.0.{attempt}')
+            expected = 400 if attempt < limit else 429
+            self.assertEqual(response.status_code, expected, f'attempt {attempt + 1}')
+        self.assertIn('Retry-After', response.headers)
+
+    def test_login_is_throttled(self):
+        self.post_until_throttled('/api/auth/login/', 10)
+
+    def test_register_is_throttled(self):
+        self.post_until_throttled('/api/auth/register/', 20)

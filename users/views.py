@@ -22,6 +22,7 @@ class TokenIssuingView(generics.GenericAPIView):
 
 class RegisterView(TokenIssuingView):
     serializer_class = RegisterSerializer
+    throttle_scope = 'register'
 
     def post(self, request):
         serializer = self.get_serializer(data=request.data)
@@ -31,6 +32,7 @@ class RegisterView(TokenIssuingView):
 
 class LoginView(TokenIssuingView):
     serializer_class = LoginSerializer
+    throttle_scope = 'login'
 
     def post(self, request):
         serializer = self.get_serializer(data=request.data)
