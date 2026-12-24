@@ -160,3 +160,26 @@ class ContentSecurityPolicyTests(APITestCase):
                 policy = self.client.get(url).headers['Content-Security-Policy']
                 self.assertIn("default-src 'self'", policy)
                 self.assertIn("script-src 'self'", policy.split('; '))
+
+
+class BrandingTests(ProjectAPITestCase):
+    def test_pages_show_the_name_and_logo(self):
+        admin = get_user_model().objects.create_superuser('root', 'root@example.com', 'pw')
+        self.client.force_login(admin)
+        for url in (
+            '/api/projects/', '/api/auth/login/', '/admin/', '/admin/tasks/task/',
+            '/admin/tasks/task/add/', '/admin/users/customuser/1/password/',
+        ):
+            with self.subTest(url):
+                page = self.client.get(url, HTTP_ACCEPT='text/html').content.decode()
+                self.assertIn('rel="icon"', page)
+                self.assertIn('branding/logo.svg" alt=""', page)
+                self.assertRegex(page, r'<title>[^<]*Team Task Tracker\s*</title>')
+                self.assertNotIn('Django REST framework', page)
+                self.assertNotIn('Django administration', page)
+
+    def test_favicon_path_leads_to_the_icon(self):
+        response = self.client.get('/favicon.ico')
+        self.assertRedirects(
+            response, '/static/branding/favicon.ico', fetch_redirect_response=False,
+        )

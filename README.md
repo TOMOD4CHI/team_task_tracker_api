@@ -1,3 +1,5 @@
+<img src="mysite/static/branding/logo.svg" alt="" width="72" height="72">
+
 # Team Task Tracker
 
 A REST API for teams that share projects, tasks and comments, with live updates over
