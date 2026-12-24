@@ -13,12 +13,9 @@ x-app: &app
     NUM_PROXIES: 1
     DATABASE_URL: postgres://tracker:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}@db:5432/tracker
     REDIS_URL: redis://redis:6379/0
+    EMAIL_SERVICE: "True"
+    LIVE_SERVICE: "True"
     SECURE_HSTS_SECONDS:
-    EMAIL_HOST:
-    EMAIL_PORT:
-    EMAIL_HOST_USER:
-    EMAIL_HOST_PASSWORD:
-    DEFAULT_FROM_EMAIL:
     FRONTEND_URL:
 
 services:
@@ -46,9 +43,58 @@ services:
       redis:
         condition: service_healthy
 
+  # Moves queued emails from the database to Redis.
+  relay:
+    <<: *app
+    command: python manage.py relay_outbox
+    init: true
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # Takes them from Redis and sends them. The only service with the mail password.
+  mailer:
+    build: ./mailer
+    image: team-task-tracker-mailer
+    restart: unless-stopped
+    stop_grace_period: 40s  # enough to finish the email it is sending
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      EMAIL_HOST: ${EMAIL_HOST:?Set EMAIL_HOST in .env.production}
+      EMAIL_PORT:
+      EMAIL_HOST_USER:
+      EMAIL_HOST_PASSWORD:
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:?Set DEFAULT_FROM_EMAIL in .env.production}
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  # Streams live updates to clients over WebSockets.
+  live:
+    build: ./live
+    image: team-task-tracker-live
+    restart: unless-stopped
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      API_URL: http://web:8000
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   # Gets HTTPS certificates by itself, and is the only service reachable from outside.
   caddy:
-    image: caddy:2-alpine
+    # Built in rather than mounted, so that deploying applies changes to the Caddyfile.
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM caddy:2-alpine
+        COPY Caddyfile /etc/caddy/Caddyfile
+    image: team-task-tracker-caddy
     restart: unless-stopped
     environment:
       DOMAIN:
@@ -56,7 +102,6 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - media:/srv/media:ro
       - caddy:/data  # certificates; losing them means requesting new ones
     depends_on:
@@ -77,11 +122,13 @@ services:
       interval: 2s
       retries: 30
 
-  # Holds only short-lived data, so nothing is kept.
+  # Emails pass through here, so every write is saved to disk.
   redis:
     image: redis:8-alpine
     restart: unless-stopped
-    command: redis-server --save "" --appendonly no
+    command: redis-server --save "" --appendonly yes --appendfsync always
+    volumes:
+      - redis:/data
     healthcheck:
       test: redis-cli ping
       interval: 2s
@@ -89,5 +136,6 @@ services:
 
 volumes:
   db:
+  redis:
   media:
   caddy:

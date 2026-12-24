@@ -18,7 +18,7 @@ WebSockets. Built with Django, Django REST Framework and Channels.
 
 ### With Docker
 
-Starts the app with PostgreSQL and Redis. The server restarts when you edit the code.
+Starts the app with PostgreSQL, Redis and the two Go services. The server restarts when you edit the code.
 
 ```bash
 docker compose up --build
@@ -52,7 +52,8 @@ you can also browse the API at http://localhost:8000/api/projects/.
 
 ### A first request
 
-Register, and the verification email appears in the terminal running the server:
+Register, and the verification email appears in the terminal (with Docker, on lines starting
+with `mailer`):
 
 ```bash
 curl localhost:8000/api/auth/register/ \
@@ -85,14 +86,23 @@ With Docker, this runs them on PostgreSQL:
 docker compose exec web python manage.py test --parallel
 ```
 
+The Go services have their own tests, which need Go 1.27:
+
+```bash
+(cd mailer && go test ./...) && (cd live && go test ./...)
+```
+
 ## Structure
 
 - `mysite/` - settings, URLs, and code shared by the apps
 - `users/` - accounts, login, email verification and passwords
 - `projects/` - projects and their members
 - `tasks/` - tasks and comments
-- `notifications/` - live updates over WebSockets
+- `notifications/` - live updates, sent directly or through the live service
 - `idempotency/` - safe retries for create requests
+- `outbox/` - hands emails to the email service
+- `mailer/` - the email service, written in Go
+- `live/` - the live updates service, written in Go
 - `media/` - uploaded profile pictures, not in git
 
 ## Configuration
@@ -103,7 +113,8 @@ Without `DEBUG=True` the app runs in production mode: it requires `SECRET_KEY` a
 set `NUM_PROXIES` too, or the HTTPS redirect will loop. Check a deployment with
 `python manage.py check --deploy`.
 
-Live updates need an ASGI server, such as `daphne mysite.asgi:application`. When running
+Unless the live service is used, live updates need an ASGI server, such as
+`daphne mysite.asgi:application`. When running
 several processes, set `REDIS_URL` so they share live updates and rate limits; the API then
 depends on Redis being up.
 
@@ -122,9 +133,9 @@ that may create databases.
 
 ### Deploying with Docker
 
-`compose.prod.yaml` runs everything on one server: the app, PostgreSQL, Redis, and Caddy,
-which gets HTTPS certificates by itself and serves uploaded pictures. Point your domain at
-the server, open ports 80 and 443, and fill in the settings:
+`compose.prod.yaml` runs everything on one server: the app, the two Go services, PostgreSQL,
+Redis, and Caddy, which gets HTTPS certificates by itself and serves uploaded pictures. Point
+your domain at the server, open ports 80 and 443, and fill in the settings:
 
 ```bash
 cp .env.production.example .env.production
@@ -146,7 +157,8 @@ docker compose --env-file .env.production -f compose.prod.yaml exec web python m
 To try it on your own machine first, set `DOMAIN=localhost` and accept the browser's warning
 about the self-signed certificate.
 
-- **More capacity:** add `--scale web=3` to the `up` command.
+- **More capacity:** add `--scale web=3` to the `up` command. `live` and `mailer` scale the
+  same way.
 - **Logs:** use `logs -f web` in place of `up -d --build`.
 - **Database password:** `POSTGRES_PASSWORD` only applies when the database is first created.
 - **Backups:** nothing is backed up for you. This saves the database; uploaded pictures are in
@@ -211,6 +223,31 @@ once. With `FRONTEND_URL` set, the emails link to `/verify-email#token=...` and
 `/reset-password#token=...` on your frontend, which should ask for the password and call the
 API.
 
+#### The email service
+
+With `EMAIL_SERVICE=True`, as in both Docker setups, requests don't wait for the mail server:
+
+```
+Django -> database (outbox) -> relay_outbox -> Redis stream -> mailer (Go) -> mail server
+```
+
+- Django saves the email together with the account, so neither exists without the other.
+- `python manage.py relay_outbox` moves saved emails to the Redis stream `emails`.
+- The mailer sends them over an encrypted connection. If that fails it tries again about once a
+  minute until the email's token expires. Emails the mail server refuses for good are dropped
+  and logged.
+
+Several mailers can run at once. An email is sent twice only if a mailer crashes, or loses
+Redis, right after sending it. The message format is versioned: Django writes it in
+`outbox/emails.py`, and both test suites check it against `mailer/testdata/email.v1.json`. To
+change it, update the mailer before Django.
+
+Without Docker it is off by default, and Django sends emails itself. To use it, set
+`EMAIL_SERVICE` and `REDIS_URL`, and run `relay_outbox` and the mailer next to the app. The
+mailer reads `REDIS_URL`, `DEFAULT_FROM_EMAIL` and the other `EMAIL_*` settings from the
+environment, not from `.env`. Have Redis save to disk, as in `compose.prod.yaml`, or a Redis
+crash loses the emails waiting there.
+
 A new password logs the user out everywhere else. Resetting it also verifies the email, so
 the real owner of an address can take over an account someone else registered with it.
 
@@ -257,7 +294,33 @@ socket.onmessage = ({ data }) => console.log(JSON.parse(data))
   carry ids. Deleting a task does not send an event for each of its comments.
 - Only changes made through the API are sent, not those made in the admin.
 - Missed events are not replayed, so reload over REST after reconnecting.
-- The socket closes with code 4403 at the next event after the user logs out or leaves.
+- The socket closes with code 4403 at the next event after the user logs out or leaves. After
+  any other code, reconnect with a growing delay.
+
+#### The live service
+
+With `LIVE_SERVICE=True`, as in both Docker setups, a Go service handles the WebSockets:
+
+```
+Django -> Redis -> live (Go) -> clients
+```
+
+- **Address:** in production it stays the same, because Caddy forwards `/ws/`. In development
+  with Docker, connect to `ws://localhost:8001/ws/projects/{id}/`.
+- **Access:** when someone connects, the service requests the project from Django with their
+  token. After that, each event carries the hashes of the tokens allowed to read it. The
+  service never uses the database.
+- **Missed events:** if it loses Redis, it closes every socket with code 1012, so clients
+  reconnect and reload instead of showing old data.
+
+The message format is versioned: Django writes it in `notifications/events.py`, and both test
+suites check it against `live/testdata/event.v1.json`.
+
+Without Docker it is off by default, and Django handles the WebSockets. To use it, set
+`LIVE_SERVICE` and `REDIS_URL`, and run the service with `REDIS_URL` and `API_URL`, the address
+of the Django app. It listens on port 8001. Have the reverse proxy forward `/ws/` to it with the
+original `Host` and `X-Forwarded-For` headers, and keep `Sec-WebSocket-Protocol` out of its
+logs, since it contains the token.
 
 ### Rate limits
 

@@ -1,9 +1,13 @@
+import hashlib
+import json
 from unittest.mock import patch
 
 from asgiref.sync import sync_to_async
 from channels.testing import WebsocketCommunicator
+from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.test import TransactionTestCase, override_settings
+from django.test import TestCase, TransactionTestCase, override_settings
+from redis import RedisError
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
@@ -15,7 +19,10 @@ from tasks.models import Comment, Task
 User = get_user_model()
 
 
-@override_settings(CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}})
+@override_settings(
+    LIVE_SERVICE=False,
+    CHANNEL_LAYERS={'default': {'BACKEND': 'channels.layers.InMemoryChannelLayer'}},
+)
 class LiveUpdateTests(TransactionTestCase):
     """Drives the REST API and listens on the socket, as two clients would."""
 
@@ -103,6 +110,11 @@ class LiveUpdateTests(TransactionTestCase):
                 connected, _ = await self.socket(subprotocols).connect()
                 self.assertFalse(connected)
 
+    async def test_leaves_connections_to_the_go_service_when_it_is_used(self):
+        with override_settings(LIVE_SERVICE=True):
+            connected, _ = await self.socket(['token', self.tokens[self.member]]).connect()
+        self.assertFalse(connected)
+
     async def test_other_projects_stay_silent(self):
         socket = await self.connect(self.owner)
         other = await sync_to_async(self.make_project)('Other')
@@ -134,3 +146,66 @@ class LiveUpdateTests(TransactionTestCase):
             response = self.api.post(f'/api/tasks/{self.task.pk}/comments/', {'content': 'hi'})
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(Comment.objects.count(), 1)
+
+
+@override_settings(LIVE_SERVICE=True)
+class LiveServiceTests(TestCase):
+    """What the Go service in live/ is told. Its own tests cover the rest."""
+
+    def setUp(self):
+        self.project = Project.objects.create(title='Site', description='x')
+        self.owner = self.make_user('owner')
+        Membership.objects.create(user=self.owner, project=self.project, role='owner')
+        self.api = APIClient()
+        self.api.force_authenticate(self.owner)
+
+    def make_user(self, name, **fields):
+        user = User.objects.create_user(name, f'{name}@example.com', 'pw', **fields)
+        Token.objects.create(user=user)
+        return user
+
+    def create_task(self, **mock):
+        with (
+            patch('notifications.events.redis_client') as client,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            client.return_value.publish.configure_mock(**mock)
+            response = self.api.post('/api/tasks/', {
+                'title': 'T', 'description': 'x',
+                'project': self.project.pk, 'responsible': self.owner.pk,
+            })
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        channel, message = client.return_value.publish.call_args.args
+        self.assertEqual(channel, 'live-updates')
+        return response, json.loads(message)
+
+    def test_message_matches_the_example_the_service_is_tested_with(self):
+        example = json.loads((settings.BASE_DIR / 'live/testdata/event.v1.json').read_text())
+        response, message = self.create_task()
+        self.assertEqual(message['version'], example['version'])
+        self.assertEqual(
+            {name: type(value) for name, value in message.items()},
+            {name: type(value) for name, value in example.items()},
+        )
+        self.assertEqual(message['project'], self.project.pk)
+        self.assertEqual(message['event'], {'event': 'task.created', 'data': response.json()})
+
+    def test_only_active_logged_in_members_may_read(self):
+        member, inactive, logged_out = (
+            self.make_user(name) for name in ('member', 'inactive', 'logged_out')
+        )
+        self.make_user('outsider')
+        for user in (member, inactive, logged_out):
+            Membership.objects.create(user=user, project=self.project)
+        User.objects.filter(pk=inactive.pk).update(is_active=False)
+        logged_out.auth_token.delete()
+        _, message = self.create_task()
+        self.assertCountEqual(message['readers'], [
+            hashlib.sha256(user.auth_token.key.encode()).hexdigest()
+            for user in (self.owner, member)
+        ])
+
+    def test_change_is_saved_even_if_publishing_fails(self):
+        with self.assertLogs('django', 'ERROR'):
+            self.create_task(side_effect=RedisError('down'))
+        self.assertEqual(Task.objects.count(), 1)

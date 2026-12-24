@@ -22,6 +22,7 @@ PASSWORD = 'c0rrect-horse-battery'
 
 # In memory, so that clearing it never flushes a developer's Redis.
 @override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}})
+@override_settings(EMAIL_SERVICE=False)
 class AuthAPITestCase(APITestCase):
     def setUp(self):
         cache.clear()  # throttle counters outlive a test

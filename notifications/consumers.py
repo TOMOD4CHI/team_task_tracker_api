@@ -1,5 +1,6 @@
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
+from django.conf import settings
 from rest_framework.authtoken.models import Token
 
 from .events import project_group
@@ -21,7 +22,8 @@ class ProjectConsumer(AsyncWebsocketConsumer):
         match self.scope['subprotocols']:
             case ['token', token]:
                 self.token = token
-        if not await self.has_access():
+        # With the Go service, no events arrive here.
+        if settings.LIVE_SERVICE or not await self.has_access():
             await self.close()
             return
         self.group = project_group(self.scope['url_route']['kwargs']['project_pk'])
