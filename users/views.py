@@ -5,6 +5,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .serializers import LoginSerializer, ProfileSerializer, RegisterSerializer
+from .throttles import LoginRateThrottle
 
 
 class TokenIssuingView(generics.GenericAPIView):
@@ -32,7 +33,7 @@ class RegisterView(TokenIssuingView):
 
 class LoginView(TokenIssuingView):
     serializer_class = LoginSerializer
-    throttle_scope = 'login'
+    throttle_classes = [LoginRateThrottle]
 
     def post(self, request):
         serializer = self.get_serializer(data=request.data)

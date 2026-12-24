@@ -110,13 +110,13 @@ socket.onmessage = ({ data }) => console.log(JSON.parse(data))
 
 | Requests | Limit |
 | --- | --- |
-| Login | 10 per minute per IP |
+| Login, API and admin together | 10 per minute per IP |
 | Register | 20 per hour per IP |
 | Other, signed in | 300 per minute per user |
 | Other, anonymous | 60 per minute per IP |
 
-Going over returns a 429 with a `Retry-After` header. The limits do not cover the admin
-login page.
+Going over returns a 429 with a `Retry-After` header. The admin login
+page shows an error instead.
 
 ### Permissions
 
