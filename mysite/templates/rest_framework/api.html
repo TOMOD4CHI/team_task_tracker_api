@@ -1,0 +1,10 @@
+{% extends "rest_framework/base.html" %}
+{% load static %}
+
+{% block title %}{% if name %}{{ name }} – {% endif %}Team Task Tracker{% endblock %}
+
+{% block meta %}{{ block.super }}{% include "branding/icons.html" %}{% endblock %}
+
+{% block branding %}
+<a class="navbar-brand" href="{% url 'project-list' %}"><img src="{% static 'branding/logo.svg' %}" alt="" width="24" height="24" style="display: inline-block; vertical-align: middle; margin: -4px 10px 0 0">Team Task Tracker</a>
+{% endblock %}

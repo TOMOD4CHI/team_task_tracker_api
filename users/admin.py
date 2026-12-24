@@ -17,3 +17,4 @@ class CustomUserAdmin(UserAdmin):
 
 
 admin.site.login_form = ThrottledAdminLoginForm
+admin.site.site_header = admin.site.site_title = 'Team Task Tracker'
