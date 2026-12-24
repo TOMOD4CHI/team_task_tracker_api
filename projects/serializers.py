@@ -28,9 +28,11 @@ class AddMemberSerializer(serializers.Serializer):
     role = serializers.ChoiceField(choices=Membership.Role.choices, default=Membership.Role.MEMBER)
 
     def validate_email(self, value):
-        self.user = User.objects.filter(email=value.lower(), is_active=True).first()
+        self.user = User.objects.filter(
+            email=value.lower(), email_verified=True, is_active=True,
+        ).first()
         if self.user is None:
-            raise serializers.ValidationError('No user with that email.')
+            raise serializers.ValidationError('No user with that verified email.')
         return value
 
     def create(self, validated_data):

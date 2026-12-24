@@ -6,6 +6,7 @@ from rest_framework import serializers
 
 from mysite.serializers import PartialSaveSerializer
 
+from . import tokens
 from .fields import ProfilePictureField
 
 User = get_user_model()
@@ -66,4 +67,32 @@ class LoginSerializer(serializers.Serializer):
         )
         if user is None:
             raise serializers.ValidationError('Unable to log in with the provided credentials.')
+        # Only said to someone who knows the password.
+        if not user.email_verified:
+            raise serializers.ValidationError(
+                'Verify your email before logging in.', code='email_not_verified',
+            )
+        return {'user': user}
+
+
+class EmailSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+
+class VerifyEmailSerializer(serializers.Serializer):
+    """Needs the password too.
+
+    Otherwise, when an impostor registers someone's address, that person following
+    the link would activate an account the impostor can log in to.
+    """
+
+    token = serializers.CharField()
+    password = serializers.CharField(trim_whitespace=False)
+
+    def validate(self, attrs):
+        user = tokens.get_user(attrs['token'], tokens.email_verification)
+        if user is None:
+            raise serializers.ValidationError({'token': ['This token is invalid or has expired.']})
+        if not user.check_password(attrs['password']):
+            raise serializers.ValidationError({'password': ['Wrong password.']})
         return {'user': user}
