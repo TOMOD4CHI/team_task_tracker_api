@@ -2,9 +2,13 @@ import json
 import os
 import subprocess
 import sys
+from unittest.mock import patch
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase
+from rest_framework import status
+from rest_framework.test import APITestCase
 
 NAMES = [
     'DEBUG', 'ALLOWED_HOSTS', 'CSRF_TRUSTED_ORIGINS', 'SECURE_SSL_REDIRECT',
@@ -66,3 +70,18 @@ class EnvironmentSettingsTests(SimpleTestCase):
 
         values = json.loads(self.load(DEBUG='True').stdout)
         self.assertIn('InMemory', values['CHANNEL_LAYERS']['default']['BACKEND'])
+
+
+class ConflictTests(APITestCase):
+    def test_losing_a_uniqueness_race_is_a_conflict_not_a_crash(self):
+        """Two simultaneous registrations both pass validation; the database rejects one."""
+        data = {'username': 'ana', 'email': 'ana@example.com', 'password': 'c0rrect-horse'}
+        url = '/api/auth/register/'
+        self.assertEqual(self.client.post(url, data).status_code, status.HTTP_201_CREATED)
+        with (
+            patch('django.db.models.query.QuerySet.exists', return_value=False),
+            self.assertLogs('mysite.exceptions', 'WARNING'),
+        ):
+            response = self.client.post(url, data)
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(get_user_model().objects.count(), 1)

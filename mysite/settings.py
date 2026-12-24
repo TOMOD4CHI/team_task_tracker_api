@@ -206,4 +206,5 @@ REST_FRAMEWORK = {
         'register': '20/hour',
     },
     'NUM_PROXIES': NUM_PROXIES,
+    'EXCEPTION_HANDLER': 'mysite.exceptions.exception_handler',
 }

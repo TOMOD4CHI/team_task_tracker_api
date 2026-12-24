@@ -1,7 +1,10 @@
 from django.contrib.auth import authenticate, get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from rest_framework import serializers
+
+from mysite.serializers import PartialSaveSerializer
 
 User = get_user_model()
 
@@ -17,7 +20,7 @@ class PublicUserSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class ProfileSerializer(serializers.ModelSerializer):
+class ProfileSerializer(PartialSaveSerializer):
     class Meta:
         model = User
         fields = ['id', 'username', 'email', 'first_name', 'last_name', 'profile_picture']
@@ -51,6 +54,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'password': error.messages})
         return attrs
 
+    @transaction.atomic
     def create(self, validated_data):
         return User.objects.create_user(**validated_data)
 

@@ -1,12 +1,13 @@
 from rest_framework import serializers
 
+from mysite.serializers import PartialSaveSerializer
 from projects.models import Project
 from users.serializers import PublicUserSerializer
 
 from .models import Comment, Task
 
 
-class TaskSerializer(serializers.ModelSerializer):
+class TaskSerializer(PartialSaveSerializer):
     class Meta:
         model = Task
         fields = [
@@ -39,7 +40,7 @@ class TaskSerializer(serializers.ModelSerializer):
         return attrs
 
 
-class CommentSerializer(serializers.ModelSerializer):
+class CommentSerializer(PartialSaveSerializer):
     author = PublicUserSerializer(read_only=True)
 
     class Meta:

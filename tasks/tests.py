@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from rest_framework import status
 
 from projects.models import Membership, Project
@@ -63,6 +65,30 @@ class TaskTests(TaskAPITestCase):
         response = self.as_user(self.owner).patch(self.task_url, {'project': other.pk})
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_edit_keeps_overlapping_change_to_another_field(self):
+        def rename_meanwhile(serializer, attrs):
+            Task.objects.filter(pk=self.task.pk).update(title='Renamed')
+            return attrs
+
+        self.as_user(self.owner)
+        with patch('tasks.serializers.TaskSerializer.validate', rename_meanwhile):
+            response = self.client.patch(self.task_url, {'completed': True})
+        self.assertEqual((response.data['title'], response.data['completed']), ('Renamed', True))
+        self.task.refresh_from_db()
+        self.assertEqual((self.task.title, self.task.completed), ('Renamed', True))
+        self.assertGreater(self.task.updated_at, self.task.created_at)
+
+    def test_edit_does_not_revive_a_task_deleted_meanwhile(self):
+        def delete_meanwhile(serializer, attrs):
+            Task.objects.filter(pk=self.task.pk).delete()
+            return attrs
+
+        self.as_user(self.owner)
+        with patch('tasks.serializers.TaskSerializer.validate', delete_meanwhile):
+            response = self.client.patch(self.task_url, {'completed': True})
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertFalse(Task.objects.exists())
+
     def test_only_owner_deletes_task(self):
         response = self.as_user(self.member).delete(self.task_url)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
@@ -119,7 +145,11 @@ class TaskFilterTests(TaskAPITestCase):
         self.assertEqual((hidden.status_code, hidden.data), (missing.status_code, missing.data))
 
     def test_invalid_filter_value_is_rejected(self):
-        self.assertEqual(self.get(project='abc').status_code, status.HTTP_400_BAD_REQUEST)
+        for value in ('abc', '1.5', '-1', '1e49', '9' * 30):
+            for name in ('project', 'responsible'):
+                with self.subTest(name=name, value=value):
+                    response = self.get(**{name: value})
+                    self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_listing_does_not_query_per_task(self):
         self.as_user(self.owner)

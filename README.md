@@ -82,6 +82,12 @@ their email, including in the admin. List responses are paginated (`?page=2`, 20
 Parameters combine, and a leading `-` reverses the order. Without `ordering`, newest come
 first. For example: `/api/tasks/?project=1&completed=false&search=login&ordering=-updated_at`
 
+### Simultaneous changes
+
+A PATCH only writes the fields it contains, so people editing different fields at the same
+time keep each other's changes. For the same field, the last write wins. A request that
+loses a race for something unique, such as a username, returns a 409.
+
 ### Live updates
 
 Project members can follow task and comment changes over a WebSocket at
