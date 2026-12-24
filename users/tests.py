@@ -126,3 +126,29 @@ class ThrottleTests(AuthAPITestCase):
 
     def test_register_is_throttled(self):
         self.post_until_throttled('/api/auth/register/', 20)
+
+
+class AdminLoginThrottleTests(AuthAPITestCase):
+    def setUp(self):
+        super().setUp()
+        User.objects.create_superuser('root', 'root@example.com', PASSWORD)
+
+    def login(self, password):
+        return self.client.post(
+            '/admin/login/?next=/admin/', {'username': 'root@example.com', 'password': password},
+        )
+
+    def test_admin_login_works(self):
+        self.assertRedirects(self.login(PASSWORD), '/admin/')
+
+    def test_correct_password_is_refused_once_over_the_limit(self):
+        for _ in range(10):
+            self.assertNotContains(self.login('wrong'), 'Too many')
+        self.assertContains(self.login(PASSWORD), 'Too many login attempts')
+        self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_admin_and_api_share_one_allowance(self):
+        for _ in range(10):
+            self.login('wrong')
+        response = self.client.post('/api/auth/login/', {})
+        self.assertEqual(response.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
