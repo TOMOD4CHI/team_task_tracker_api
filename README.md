@@ -92,23 +92,35 @@ script files. Pages that load scripts, styles or images from elsewhere need it e
 
 ## API
 
-Send the token from register or login as `Authorization: Token <token>`. Users log in with
+Send the token from logging in as `Authorization: Token <token>`. Users log in with
 their email, including in the admin. List responses are paginated (`?page=2`, 20 per page).
 
 | Endpoint | Methods | Notes |
 | --- | --- | --- |
-| `/api/auth/register/` | POST | `username`, `email`, `password`; returns a token |
+| `/api/auth/register/` | POST | `username`, `email`, `password`; emails a verification token |
+| `/api/auth/verify-email/` | POST | `token` from the email, `password`; returns a login token |
+| `/api/auth/verify-email/resend/` | POST | `email` |
 | `/api/auth/login/` | POST | `email`, `password`; returns a token |
 | `/api/auth/logout/` | POST | revokes the token on every device |
 | `/api/auth/me/` | GET, PUT, PATCH | own profile; email is read-only, `profile_picture` takes a PNG, JPEG or WebP up to 5 MB |
 | `/api/projects/` | GET, POST | the creator becomes the owner |
 | `/api/projects/{id}/` | GET, PUT, PATCH, DELETE | |
-| `/api/projects/{id}/members/` | GET, POST | add with `email` and optional `role` |
+| `/api/projects/{id}/members/` | GET, POST | add with the verified `email` of a user and optional `role` |
 | `/api/projects/{id}/members/{user_id}/` | PATCH, DELETE | change `role`, remove, or leave |
 | `/api/tasks/` | GET, POST | tasks from all of your projects |
 | `/api/tasks/{id}/` | GET, PUT, PATCH, DELETE | |
 | `/api/tasks/{id}/comments/` | GET, POST | |
 | `/api/tasks/{id}/comments/{comment_id}/` | GET, PUT, PATCH, DELETE | |
+
+### Accounts and email
+
+New users must verify their email before they can log in or be added to a project. Verifying
+needs their password as well as the token, so that someone who receives an email about an
+account they didn't create can't activate it by accident.
+
+Without `EMAIL_HOST`, development prints emails to the console. Tokens last 24 hours and work
+once. With `FRONTEND_URL` set, the email links to `/verify-email#token=...` on your frontend,
+which should ask for the password and call the API.
 
 ### Filtering, search and ordering
 
@@ -159,8 +171,9 @@ socket.onmessage = ({ data }) => console.log(JSON.parse(data))
 
 | Requests | Limit |
 | --- | --- |
-| Login, API and admin together | 10 per minute per IP |
+| Login (API and admin) and verifying an email, together | 10 per minute per IP |
 | Register | 20 per hour per IP |
+| Requesting an email | 20 per hour per IP, 5 per hour per address |
 | Other, signed in | 300 per minute per user |
 | Other, anonymous | 60 per minute per IP |
 

@@ -12,7 +12,7 @@ class ProjectAPITestCase(APITestCase):
 
     def setUp(self):
         self.owner, self.member, self.outsider = (
-            User.objects.create_user(name, f'{name}@example.com', 'pw')
+            User.objects.create_user(name, f'{name}@example.com', 'pw', email_verified=True)
             for name in ('owner', 'member', 'outsider')
         )
         self.project = Project.objects.create(title='Site', description='Relaunch')
@@ -98,6 +98,13 @@ class MemberTests(ProjectAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data['role'], 'member')
         self.assertTrue(self.project.members.filter(pk=self.outsider.pk).exists())
+
+    def test_unverified_user_cannot_be_added(self):
+        """Otherwise an impostor using a colleague's address would get in."""
+        User.objects.filter(pk=self.outsider.pk).update(email_verified=False)
+        response = self.as_user(self.owner).post(self.members_url, {'email': self.outsider.email})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self.project.members.filter(pk=self.outsider.pk).exists())
 
     def test_add_rejects_bad_input(self):
         client = self.as_user(self.owner)
