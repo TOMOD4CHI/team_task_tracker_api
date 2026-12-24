@@ -218,6 +218,11 @@ EMAIL_SERVICE = env_bool('EMAIL_SERVICE')
 if EMAIL_SERVICE and not REDIS_URL:
     raise ImproperlyConfigured('EMAIL_SERVICE needs REDIS_URL.')
 
+# Leaves the WebSockets to the Go service in live/. This app then only publishes events.
+LIVE_SERVICE = env_bool('LIVE_SERVICE')
+if LIVE_SERVICE and not REDIS_URL:
+    raise ImproperlyConfigured('LIVE_SERVICE needs REDIS_URL.')
+
 # Emails link here when set, and otherwise only contain the token.
 FRONTEND_URL = os.environ.get('FRONTEND_URL', '').rstrip('/')
 

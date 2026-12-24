@@ -14,6 +14,7 @@ x-app: &app
     DATABASE_URL: postgres://tracker:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}@db:5432/tracker
     REDIS_URL: redis://redis:6379/0
     EMAIL_SERVICE: "True"
+    LIVE_SERVICE: "True"
     SECURE_HSTS_SECONDS:
     FRONTEND_URL:
 
@@ -71,9 +72,29 @@ services:
       redis:
         condition: service_healthy
 
+  # Streams live updates to clients over WebSockets.
+  live:
+    build: ./live
+    image: team-task-tracker-live
+    restart: unless-stopped
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      API_URL: http://web:8000
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
   # Gets HTTPS certificates by itself, and is the only service reachable from outside.
   caddy:
-    image: caddy:2-alpine
+    # Built in rather than mounted, so that deploying applies changes to the Caddyfile.
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM caddy:2-alpine
+        COPY Caddyfile /etc/caddy/Caddyfile
+    image: team-task-tracker-caddy
     restart: unless-stopped
     environment:
       DOMAIN:
@@ -81,7 +102,6 @@ services:
       - "80:80"
       - "443:443"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - media:/srv/media:ro
       - caddy:/data  # certificates; losing them means requesting new ones
     depends_on:
