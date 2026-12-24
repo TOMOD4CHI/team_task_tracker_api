@@ -13,11 +13,20 @@ class Project(models.Model):
 
     def __str__(self):
         return self.title
-    
+
+    def is_owner(self, user):
+        return self.membership_set.filter(user=user, role=Membership.Role.OWNER).exists()
+
+
 class Membership(models.Model):
+    class Role(models.TextChoices):
+        OWNER = 'owner', 'Owner'
+        MEMBER = 'member', 'Member'
+
     user = models.ForeignKey(User, on_delete=models.CASCADE)
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
-    role = models.CharField(max_length=50)
+    role = models.CharField(max_length=50, choices=Role.choices, default=Role.MEMBER)
+
     class Meta:
         unique_together = ('user', 'project')
 
