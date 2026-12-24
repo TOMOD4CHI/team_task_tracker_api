@@ -18,7 +18,7 @@ WebSockets. Built with Django, Django REST Framework and Channels.
 
 ### With Docker
 
-Starts the app with PostgreSQL and Redis. The server restarts when you edit the code.
+Starts the app with PostgreSQL, Redis and the email service. The server restarts when you edit the code.
 
 ```bash
 docker compose up --build
@@ -52,7 +52,8 @@ you can also browse the API at http://localhost:8000/api/projects/.
 
 ### A first request
 
-Register, and the verification email appears in the terminal running the server:
+Register, and the verification email appears in the terminal (with Docker, on lines starting
+with `mailer`):
 
 ```bash
 curl localhost:8000/api/auth/register/ \
@@ -85,6 +86,12 @@ With Docker, this runs them on PostgreSQL:
 docker compose exec web python manage.py test --parallel
 ```
 
+The email service has its own tests, which need Go 1.27:
+
+```bash
+cd mailer && go test ./...
+```
+
 ## Structure
 
 - `mysite/` - settings, URLs, and code shared by the apps
@@ -93,6 +100,8 @@ docker compose exec web python manage.py test --parallel
 - `tasks/` - tasks and comments
 - `notifications/` - live updates over WebSockets
 - `idempotency/` - safe retries for create requests
+- `outbox/` - hands emails to the email service
+- `mailer/` - the email service, written in Go
 - `media/` - uploaded profile pictures, not in git
 
 ## Configuration
@@ -122,7 +131,7 @@ that may create databases.
 
 ### Deploying with Docker
 
-`compose.prod.yaml` runs everything on one server: the app, PostgreSQL, Redis, and Caddy,
+`compose.prod.yaml` runs everything on one server: the app, the email service, PostgreSQL, Redis, and Caddy,
 which gets HTTPS certificates by itself and serves uploaded pictures. Point your domain at
 the server, open ports 80 and 443, and fill in the settings:
 
@@ -210,6 +219,31 @@ Without `EMAIL_HOST`, development prints emails to the console. Tokens last 24 h
 once. With `FRONTEND_URL` set, the emails link to `/verify-email#token=...` and
 `/reset-password#token=...` on your frontend, which should ask for the password and call the
 API.
+
+#### The email service
+
+With `EMAIL_SERVICE=True`, as in both Docker setups, requests don't wait for the mail server:
+
+```
+Django -> database (outbox) -> relay_outbox -> Redis stream -> mailer (Go) -> mail server
+```
+
+- Django saves the email together with the account, so neither exists without the other.
+- `python manage.py relay_outbox` moves saved emails to the Redis stream `emails`.
+- The mailer sends them over an encrypted connection. If that fails it tries again about once a
+  minute until the email's token expires. Emails the mail server refuses for good are dropped
+  and logged.
+
+Several mailers can run at once. An email is sent twice only if a mailer crashes, or loses
+Redis, right after sending it. The message format is versioned: Django writes it in
+`outbox/emails.py`, and both test suites check it against `mailer/testdata/email.v1.json`. To
+change it, update the mailer before Django.
+
+Without Docker it is off by default, and Django sends emails itself. To use it, set
+`EMAIL_SERVICE` and `REDIS_URL`, and run `relay_outbox` and the mailer next to the app. The
+mailer reads `REDIS_URL`, `DEFAULT_FROM_EMAIL` and the other `EMAIL_*` settings from the
+environment, not from `.env`. Have Redis save to disk, as in `compose.prod.yaml`, or a Redis
+crash loses the emails waiting there.
 
 A new password logs the user out everywhere else. Resetting it also verifies the email, so
 the real owner of an address can take over an account someone else registered with it.

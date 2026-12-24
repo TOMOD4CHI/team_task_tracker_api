@@ -1,23 +1,50 @@
 # Development: docker compose up
 # For production, see compose.prod.yaml.
 
+x-app: &app
+  build: .
+  image: team-task-tracker-dev
+  init: true
+  environment:
+    DEBUG: "True"
+    DATABASE_URL: postgres://tracker:tracker@db:5432/tracker
+    REDIS_URL: redis://redis:6379/0
+    EMAIL_SERVICE: "True"
+  volumes:
+    - .:/app  # the server restarts when you edit the code
+  user: "${UID:-1000}:${GID:-1000}"  # so files it creates belong to you
+
 services:
   web:
-    build: .
+    <<: *app
     command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
-    init: true
-    environment:
-      DEBUG: "True"
-      DATABASE_URL: postgres://tracker:tracker@db:5432/tracker
-      REDIS_URL: redis://redis:6379/0
     ports:
       - "127.0.0.1:8000:8000"
-    volumes:
-      - .:/app  # the server restarts when you edit the code
-    user: "${UID:-1000}:${GID:-1000}"  # so files it creates belong to you
+    healthcheck:
+      test: python -c "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"
+      interval: 2s
+      retries: 30
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Moves queued emails from the database to Redis.
+  relay:
+    <<: *app
+    command: python manage.py relay_outbox
+    depends_on:
+      web:
+        condition: service_healthy  # the tables exist by then
+
+  # Takes them from Redis, and prints them: docker compose logs -f mailer
+  mailer:
+    build: ./mailer
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      EMAIL_CONSOLE: 1
+    depends_on:
       redis:
         condition: service_healthy
 

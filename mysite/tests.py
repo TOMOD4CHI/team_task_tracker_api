@@ -34,7 +34,7 @@ class EnvironmentSettingsTests(SimpleTestCase):
         blank = dict.fromkeys(
             ['SECRET_KEY', 'DEBUG', 'ALLOWED_HOSTS', 'CSRF_TRUSTED_ORIGINS',
              'NUM_PROXIES', 'SECURE_HSTS_SECONDS', 'REDIS_URL',
-             'DATABASE_URL'], '',
+             'DATABASE_URL', 'EMAIL_SERVICE'], '',
         )
         return subprocess.run(
             [sys.executable, '-c', SCRIPT], cwd=settings.BASE_DIR,
@@ -92,6 +92,11 @@ class EnvironmentSettingsTests(SimpleTestCase):
         values = json.loads(self.load(DEBUG='True').stdout)
         self.assertIs(values['DEBUG'], True)
         self.assertFalse(values['SECURE_SSL_REDIRECT'])
+
+    def test_email_service_needs_redis(self):
+        result = self.load(DEBUG='True', EMAIL_SERVICE='True')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('REDIS_URL', result.stderr)
 
     def test_redis_is_shared_by_live_updates_and_rate_limits(self):
         values = json.loads(self.load(DEBUG='True', REDIS_URL='redis://r:6379/0').stdout)
