@@ -94,7 +94,7 @@ ROOT_URLCONF = 'mysite.urls'
 TEMPLATES = [
     {
         'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
+        'DIRS': [BASE_DIR / 'mysite' / 'templates'],
         'APP_DIRS': True,
         'OPTIONS': {
             'context_processors': [
@@ -176,6 +176,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL = 'static/'
+STATICFILES_DIRS = [BASE_DIR / 'mysite' / 'static']
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 if not DEBUG:
@@ -193,6 +194,24 @@ if not DEBUG:
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 AUTH_USER_MODEL = 'users.CustomUser'
+
+# Without EMAIL_HOST, development prints emails to the console. Production still
+# tries SMTP, so that account tokens never end up in its logs.
+EMAIL_HOST = os.environ.get('EMAIL_HOST') or 'localhost'
+if DEBUG and not os.environ.get('EMAIL_HOST'):
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT') or 587)
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = True
+EMAIL_TIMEOUT = 10
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL') or 'webmaster@localhost'
+
+# Emails link here when set, and otherwise only contain the token.
+FRONTEND_URL = os.environ.get('FRONTEND_URL', '').rstrip('/')
+
+# Lifetime of the tokens sent by email, in seconds.
+PASSWORD_RESET_TIMEOUT = 24 * 60 * 60
 
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
@@ -218,6 +237,8 @@ REST_FRAMEWORK = {
         'user': '300/min',
         'login': '10/min',
         'register': '20/hour',
+        'email': '20/hour',
+        'email_address': '5/hour',
     },
     'NUM_PROXIES': NUM_PROXIES,
     'EXCEPTION_HANDLER': 'mysite.exceptions.exception_handler',

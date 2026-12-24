@@ -1,8 +1,10 @@
+from datetime import datetime, timedelta
 from io import BytesIO
 from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.core import mail
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
@@ -10,6 +12,8 @@ from PIL import Image
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APITestCase
+
+from . import tokens
 
 User = get_user_model()
 
@@ -30,14 +34,22 @@ class RegisterTests(AuthAPITestCase):
         data = {'username': 'ana', 'email': 'ana@example.com', 'password': PASSWORD}
         return self.client.post(self.url, {**data, **overrides})
 
-    def test_creates_user_and_returns_usable_token(self):
-        response = self.register()
+    def test_creates_unverified_user_and_mails_a_token(self):
+        response = self.register(username='bob', email='Bob@example.com')
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertNotIn('token', response.data)
         self.assertNotIn('password', response.data['user'])
-        self.assertTrue(User.objects.get(username='ana').check_password(PASSWORD))
+        user = User.objects.get(username='bob')
+        self.assertTrue(user.check_password(PASSWORD))
+        self.assertFalse(user.email_verified)
+        self.assertEqual([m.to for m in mail.outbox], [['bob@example.com']])
 
-        self.client.credentials(HTTP_AUTHORIZATION=f"Token {response.data['token']}")
-        self.assertEqual(self.client.get('/api/auth/me/').data['username'], 'ana')
+    def test_account_survives_a_mail_outage(self):
+        with (
+            patch('users.emails.send_mail', side_effect=OSError('down')),
+            self.assertLogs('users.emails', 'ERROR'),
+        ):
+            self.assertEqual(self.register().status_code, status.HTTP_201_CREATED)
 
     def test_rejects_weak_password(self):
         response = self.register(password='12345')
@@ -56,15 +68,17 @@ class RegisterTests(AuthAPITestCase):
         self.assertIn('email', response.data)
 
     def test_cannot_self_promote_to_staff(self):
-        self.register(is_staff=True, is_superuser=True)
+        self.register(is_staff=True, is_superuser=True, email_verified=True)
         user = User.objects.get(username='ana')
-        self.assertFalse(user.is_staff or user.is_superuser)
+        self.assertFalse(user.is_staff or user.is_superuser or user.email_verified)
 
 
 class SessionTests(AuthAPITestCase):
     def setUp(self):
         super().setUp()
-        self.user = User.objects.create_user('ana', 'Ana@example.com', PASSWORD)
+        self.user = User.objects.create_user(
+            'ana', 'Ana@example.com', PASSWORD, email_verified=True,
+        )
 
     def login(self, email='ana@example.com', password=PASSWORD):
         return self.client.post('/api/auth/login/', {'email': email, 'password': password})
@@ -101,6 +115,191 @@ class SessionTests(AuthAPITestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.first_name, 'Ana')
         self.assertEqual(self.user.email, 'ana@example.com')
+
+
+def mailed_token():
+    """The token on its own line at the end of the newest email."""
+    return mail.outbox[-1].body.strip().splitlines()[-1].strip()
+
+
+class EmailVerificationTests(AuthAPITestCase):
+    url = '/api/auth/verify-email/'
+
+    def setUp(self):
+        super().setUp()
+        data = {'username': 'ana', 'email': 'ana@example.com', 'password': PASSWORD}
+        self.client.post('/api/auth/register/', data)
+        self.user = User.objects.get()
+
+    def verify(self, token=None, password=PASSWORD):
+        return self.client.post(self.url, {'token': token or mailed_token(), 'password': password})
+
+    def login(self, password=PASSWORD):
+        return self.client.post('/api/auth/login/', {'email': self.user.email, 'password': password})
+
+    def is_verified(self):
+        self.user.refresh_from_db()
+        return self.user.email_verified
+
+    def test_login_needs_a_verified_email(self):
+        response = self.login()
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('Verify your email', str(response.data))
+        self.assertNotIn('Verify', str(self.login('wrong').data))
+
+    def test_verifying_logs_in(self):
+        response = self.verify()
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(self.is_verified())
+        self.assertEqual(self.login().data['token'], response.data['token'])
+
+    def test_clicking_the_link_does_not_activate_an_impostors_account(self):
+        response = self.verify(password='not-what-the-impostor-chose')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(self.is_verified())
+
+    def test_bad_tokens_are_rejected(self):
+        token = mailed_token()
+        other = User.objects.create_user('bob', 'bob@example.com', PASSWORD)
+        swapped = f"{tokens.make_token(other, tokens.email_verification).split('.')[0]}.{token.split('.')[1]}"
+        for bad in ('x', '.', 'x.y', '////.a-b', token[:-1], swapped):
+            with self.subTest(bad):
+                self.assertEqual(self.verify(bad).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(User.objects.filter(email_verified=True).exists())
+
+    def test_token_works_once_and_expires(self):
+        token = mailed_token()
+        with patch(
+            'django.contrib.auth.tokens.PasswordResetTokenGenerator._now',
+            return_value=datetime.now() + timedelta(hours=25),
+        ):
+            self.assertEqual(self.verify(token).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.verify(token).status_code, status.HTTP_200_OK)
+        self.assertEqual(self.verify(token).status_code, status.HTTP_400_BAD_REQUEST)
+
+    def resend(self, email):
+        return self.client.post(f'{self.url}resend/', {'email': email})
+
+    def test_resend_answers_the_same_for_everyone(self):
+        User.objects.create_user('bob', 'bob@example.com', PASSWORD, email_verified=True)
+        mail.outbox.clear()
+        answers = [self.resend(f'{name}@example.com') for name in ('ANA', 'bob', 'nobody')]
+        self.assertEqual({a.status_code for a in answers}, {status.HTTP_202_ACCEPTED})
+        self.assertEqual(len({str(a.data) for a in answers}), 1)
+        self.assertEqual([m.to for m in mail.outbox], [['ana@example.com']])
+        self.assertEqual(self.verify().status_code, status.HTTP_200_OK)
+
+    def test_one_address_cannot_be_flooded(self):
+        mail.outbox.clear()
+        codes = [self.resend(email).status_code for email in ['ana@example.com'] * 5 + ['ANA@example.com']]
+        self.assertEqual(codes, [202] * 5 + [429])
+        self.assertEqual(self.resend('other@example.com').status_code, status.HTTP_202_ACCEPTED)
+        self.assertEqual(len(mail.outbox), 5)
+
+    @override_settings(FRONTEND_URL='https://app.example.com')
+    def test_email_links_to_the_frontend_when_there_is_one(self):
+        self.resend('ana@example.com')
+        link = mailed_token()
+        self.assertTrue(link.startswith('https://app.example.com/verify-email#token='))
+        self.assertEqual(self.verify(link.split('=', 1)[1]).status_code, status.HTTP_200_OK)
+
+    def test_superusers_start_verified(self):
+        self.assertTrue(User.objects.create_superuser('root', 'r@example.com', PASSWORD).email_verified)
+
+
+NEW_PASSWORD = 'a-brand-new-passphrase'
+
+
+class PasswordTests(AuthAPITestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user('ana', 'ana@example.com', PASSWORD, email_verified=True)
+        self.old_token = Token.objects.create(user=self.user).key
+
+    def request_reset(self, email='ana@example.com'):
+        return self.client.post('/api/auth/password/reset/', {'email': email})
+
+    def confirm(self, token=None, password=NEW_PASSWORD):
+        return self.client.post('/api/auth/password/reset/confirm/', {
+            'token': token or mailed_token(), 'new_password': password,
+        })
+
+    def change(self, current=PASSWORD, new=NEW_PASSWORD):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.old_token}')
+        return self.client.post(
+            '/api/auth/password/change/', {'current_password': current, 'new_password': new},
+        )
+
+    def assert_password(self, password):
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(password))
+
+    def assert_replaced_login(self, response):
+        """The new password works, and whoever held the old token is out."""
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assert_password(NEW_PASSWORD)
+        self.assertEqual(Token.objects.get().key, response.data['token'])
+        self.assertNotEqual(response.data['token'], self.old_token)
+
+    def test_reset(self):
+        self.assertEqual(self.request_reset('ANA@example.com').status_code, status.HTTP_202_ACCEPTED)
+        token = mailed_token()
+        self.assert_replaced_login(self.confirm(token))
+        self.assertEqual(self.confirm(token, 'yet-another-one').status_code, status.HTTP_400_BAD_REQUEST)
+        self.assert_password(NEW_PASSWORD)
+
+    def test_reset_request_answers_the_same_for_everyone(self):
+        User.objects.create_user('gone', 'gone@example.com', PASSWORD, is_active=False)
+        answers = [self.request_reset(f'{name}@example.com') for name in ('ana', 'gone', 'nobody')]
+        self.assertEqual({a.status_code for a in answers}, {status.HTTP_202_ACCEPTED})
+        self.assertEqual(len({str(a.data) for a in answers}), 1)
+        self.assertEqual([m.to for m in mail.outbox], [['ana@example.com']])
+
+    def test_real_owner_can_take_back_an_address_from_an_impostor(self):
+        User.objects.filter(pk=self.user.pk).update(email_verified=False)
+        self.user.refresh_from_db()
+        verification = tokens.make_token(self.user, tokens.email_verification)
+        self.request_reset()
+        self.assert_replaced_login(self.confirm())
+        self.assertTrue(self.user.email_verified)
+        response = self.client.post(
+            '/api/auth/verify-email/', {'token': verification, 'password': PASSWORD},
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_verification_token_cannot_reset_a_password(self):
+        token = tokens.make_token(self.user, tokens.email_verification)
+        self.assertEqual(self.confirm(token).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assert_password(PASSWORD)
+
+    def test_change(self):
+        self.assert_replaced_login(self.change())
+
+    def test_change_needs_the_current_password(self):
+        response = self.change(current='wrong')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('current_password', response.data)
+        self.assert_password(PASSWORD)
+
+    def test_change_needs_a_login(self):
+        response = self.client.post('/api/auth/password/change/', {})
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_new_password_must_be_strong(self):
+        self.request_reset()
+        for response in (self.confirm(password='12345'), self.change(new='ana@example')):
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn('new_password', response.data)
+        self.assert_password(PASSWORD)
+
+    def test_guessing_the_current_password_is_throttled(self):
+        codes = [self.change(current='wrong').status_code for _ in range(11)]
+        self.assertEqual(codes, [400] * 10 + [429])
+
+    @override_settings(FRONTEND_URL='https://app.example.com')
+    def test_email_links_to_the_frontend_when_there_is_one(self):
+        self.request_reset()
+        self.assertIn('https://app.example.com/reset-password#token=', mailed_token())
 
 
 @override_settings(STORAGES={
@@ -215,6 +414,15 @@ class AdminLoginThrottleTests(AuthAPITestCase):
             self.assertNotContains(self.login('wrong'), 'Too many')
         self.assertContains(self.login(PASSWORD), 'Too many login attempts')
         self.assertNotIn('_auth_user_id', self.client.session)
+
+    def test_admin_can_create_a_verified_user(self):
+        self.login(PASSWORD)
+        response = self.client.post('/admin/users/customuser/add/', {
+            'email': 'new@example.com', 'email_verified': 'on', 'username': 'new',
+            'usable_password': 'true', 'password1': PASSWORD, 'password2': PASSWORD,
+        })
+        self.assertEqual(response.status_code, status.HTTP_302_FOUND)
+        self.assertTrue(User.objects.get(email='new@example.com').email_verified)
 
     def test_admin_and_api_share_one_allowance(self):
         for _ in range(10):

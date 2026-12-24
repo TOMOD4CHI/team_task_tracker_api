@@ -15,12 +15,21 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.contrib import admin
+from django.shortcuts import redirect
+from django.templatetags.static import static as static_url
 from django.urls import include, path
 from django.conf.urls.static import static
 
 from django.conf import settings
 
+
+def favicon(request):
+    """Browsers ask for this path on pages without HTML, such as JSON responses."""
+    return redirect(static_url('branding/favicon.ico'))
+
+
 urlpatterns = [
+    path('favicon.ico', favicon),
     path('admin/', admin.site.urls),
     path('api/auth/', include('users.urls')),
     path('api/projects/', include('projects.urls')),

@@ -1,44 +1,73 @@
-# DjangoRF
+<img src="mysite/static/branding/logo.svg" alt="" width="72" height="72">
 
-Minimal Django project for a team task tracker with a real-time update flow.
+# Team Task Tracker
 
-## Project
+A REST API for teams that share projects, tasks and comments, with live updates over
+WebSockets. Built with Django, Django REST Framework and Channels.
 
-The app is built around users, projects, tasks, and notifications. The current goal is to keep the core backend small and focused while leaving room for authentication, permissions, filtering, and Channels-based updates.
+## Features
 
-## Structure
+- **Projects and teams:** owners manage a project and its members; everyone else is kept out
+- **Tasks and comments:** with filtering, search, ordering and pagination
+- **Live updates:** members see task and comment changes as they happen
+- **Accounts:** email verification, password reset and token login
+- **Reliable writes:** safe retries, and overlapping edits don't undo each other
+- **Hardened:** rate limits, a Content Security Policy, HTTPS and re-encoded image uploads
 
-- `manage.py` - Django entry point
-- `mysite/` - project settings, URL configuration, ASGI/WSGI setup
-- `users/` - user-related models and views
-- `projects/` - project and membership logic
-- `tasks/` - task management logic
-- `notifications/` - notification handling
-- `idempotency/` - safe retries for create requests
-- `media/` - uploaded files and media assets
+## Getting started
 
-## Roadmap
-
-The roadmap for this project is to build:
-
-- [x] define the data model and relationships
-- [x] add authentication and authorization
-- [x] build the DRF API (paginated)
-- [x] add filtering, search, and query optimization
-- [x] add throttling and basic security checks
-- [x] add one small real-time feature
-- [ ] finish with tests and documentation
-
-## Setup
+Needs Python 3.12 or newer. Development uses SQLite and needs no other services.
 
 ```bash
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
 python manage.py migrate
+python manage.py createsuperuser
 python manage.py runserver
 ```
 
-Run the tests with `python manage.py test --parallel`.
+The admin is at http://localhost:8000/admin/. Log in there with your email, and you can also
+browse the API at http://localhost:8000/api/projects/.
+
+### A first request
+
+Register, and the verification email appears in the terminal running the server:
+
+```bash
+curl localhost:8000/api/auth/register/ \
+  -d username=ana -d email=ana@example.com -d password=correct-horse-9
+```
+
+Verify with the token from that email. The response contains a login token:
+
+```bash
+curl localhost:8000/api/auth/verify-email/ \
+  -d token=TOKEN_FROM_EMAIL -d password=correct-horse-9
+```
+
+Use it to create a project:
+
+```bash
+curl localhost:8000/api/projects/ -H "Authorization: Token LOGIN_TOKEN" \
+  -d title=Website -d description="Relaunch in spring"
+```
+
+### Tests
+
+```bash
+python manage.py test --parallel
+```
+
+## Structure
+
+- `mysite/` - settings, URLs, and code shared by the apps
+- `users/` - accounts, login, email verification and passwords
+- `projects/` - projects and their members
+- `tasks/` - tasks and comments
+- `notifications/` - live updates over WebSockets
+- `idempotency/` - safe retries for create requests
+- `media/` - uploaded profile pictures, not in git
 
 ## Configuration
 
@@ -67,7 +96,8 @@ that may create databases.
 
 ### Deploying
 
-Run these for every release, with the production settings in place:
+Production needs at least `SECRET_KEY`, `ALLOWED_HOSTS`, `DATABASE_URL` and the `EMAIL_*`
+settings, since users can't log in until they verify their email. Then, for every release:
 
 ```bash
 pip install -r requirements.txt
@@ -92,23 +122,42 @@ script files. Pages that load scripts, styles or images from elsewhere need it e
 
 ## API
 
-Send the token from register or login as `Authorization: Token <token>`. Users log in with
+Send the token from logging in as `Authorization: Token <token>`. Users log in with
 their email, including in the admin. List responses are paginated (`?page=2`, 20 per page).
 
 | Endpoint | Methods | Notes |
 | --- | --- | --- |
-| `/api/auth/register/` | POST | `username`, `email`, `password`; returns a token |
+| `/api/auth/register/` | POST | `username`, `email`, `password`; emails a verification token |
+| `/api/auth/verify-email/` | POST | `token` from the email, `password`; returns a login token |
+| `/api/auth/verify-email/resend/` | POST | `email` |
+| `/api/auth/password/reset/` | POST | `email`; emails a reset token |
+| `/api/auth/password/reset/confirm/` | POST | `token` from the email, `new_password`; returns a login token |
+| `/api/auth/password/change/` | POST | `current_password`, `new_password`; returns a new login token |
 | `/api/auth/login/` | POST | `email`, `password`; returns a token |
 | `/api/auth/logout/` | POST | revokes the token on every device |
 | `/api/auth/me/` | GET, PUT, PATCH | own profile; email is read-only, `profile_picture` takes a PNG, JPEG or WebP up to 5 MB |
 | `/api/projects/` | GET, POST | the creator becomes the owner |
 | `/api/projects/{id}/` | GET, PUT, PATCH, DELETE | |
-| `/api/projects/{id}/members/` | GET, POST | add with `email` and optional `role` |
+| `/api/projects/{id}/members/` | GET, POST | add with the verified `email` of a user and optional `role` |
 | `/api/projects/{id}/members/{user_id}/` | PATCH, DELETE | change `role`, remove, or leave |
 | `/api/tasks/` | GET, POST | tasks from all of your projects |
 | `/api/tasks/{id}/` | GET, PUT, PATCH, DELETE | |
 | `/api/tasks/{id}/comments/` | GET, POST | |
 | `/api/tasks/{id}/comments/{comment_id}/` | GET, PUT, PATCH, DELETE | |
+
+### Accounts and email
+
+New users must verify their email before they can log in or be added to a project. Verifying
+needs their password as well as the token, so that someone who receives an email about an
+account they didn't create can't activate it by accident.
+
+Without `EMAIL_HOST`, development prints emails to the console. Tokens last 24 hours and work
+once. With `FRONTEND_URL` set, the emails link to `/verify-email#token=...` and
+`/reset-password#token=...` on your frontend, which should ask for the password and call the
+API.
+
+A new password logs the user out everywhere else. Resetting it also verifies the email, so
+the real owner of an address can take over an account someone else registered with it.
 
 ### Filtering, search and ordering
 
@@ -159,13 +208,14 @@ socket.onmessage = ({ data }) => console.log(JSON.parse(data))
 
 | Requests | Limit |
 | --- | --- |
-| Login, API and admin together | 10 per minute per IP |
+| Login (API and admin), verifying an email and changing the password, together | 10 per minute per IP |
 | Register | 20 per hour per IP |
+| Requesting an email | 20 per hour per IP, 5 per hour per address |
 | Other, signed in | 300 per minute per user |
 | Other, anonymous | 60 per minute per IP |
 
-Going over returns a 429 with a `Retry-After` header. The admin login
-page shows an error instead.
+Going over returns a 429 with a `Retry-After` header. The admin login page shows an error
+instead.
 
 ### Permissions
 
