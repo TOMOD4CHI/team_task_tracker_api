@@ -62,7 +62,7 @@ their email, including in the admin. List responses are paginated (`?page=2`, 20
 | `/api/auth/register/` | POST | `username`, `email`, `password`; returns a token |
 | `/api/auth/login/` | POST | `email`, `password`; returns a token |
 | `/api/auth/logout/` | POST | revokes the token on every device |
-| `/api/auth/me/` | GET, PUT, PATCH | own profile; email is read-only |
+| `/api/auth/me/` | GET, PUT, PATCH | own profile; email is read-only, `profile_picture` takes a PNG, JPEG or WebP up to 5 MB |
 | `/api/projects/` | GET, POST | the creator becomes the owner |
 | `/api/projects/{id}/` | GET, PUT, PATCH, DELETE | |
 | `/api/projects/{id}/members/` | GET, POST | add with `email` and optional `role` |

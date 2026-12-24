@@ -1,6 +1,7 @@
 from io import BytesIO
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -101,15 +102,83 @@ class SessionTests(AuthAPITestCase):
         self.assertEqual(self.user.first_name, 'Ana')
         self.assertEqual(self.user.email, 'ana@example.com')
 
-    def test_profile_picture_size_is_limited(self):
-        buffer = BytesIO()
-        Image.new('RGB', (1, 1)).save(buffer, 'PNG')
-        picture = SimpleUploadedFile('me.png', buffer.getvalue(), 'image/png')
+
+@override_settings(STORAGES={
+    **settings.STORAGES, 'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
+})
+class ProfilePictureTests(APITestCase):
+    def setUp(self):
+        self.user = User.objects.create_user('ana', 'ana@example.com', PASSWORD)
         self.client.force_authenticate(self.user)
-        with patch('users.serializers.MAX_PICTURE_BYTES', 10):
-            response = self.client.patch('/api/auth/me/', {'profile_picture': picture}, format='multipart')
+
+    def image(self, format='PNG', size=(4, 4), mode='RGB', **options):
+        buffer = BytesIO()
+        Image.new(mode, size).save(buffer, format, **options)
+        return buffer.getvalue()
+
+    def upload(self, content, name='me.png'):
+        picture = SimpleUploadedFile(name, content)
+        return self.client.patch('/api/auth/me/', {'profile_picture': picture}, format='multipart')
+
+    def stored(self):
+        self.user.refresh_from_db()
+        return self.user.profile_picture
+
+    def assert_rejected(self, response):
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('profile_picture', response.data)
+        self.assertFalse(self.stored())
+
+    def test_accepted_formats_become_webp_under_a_random_name(self):
+        for format, mode in (('PNG', 'RGBA'), ('PNG', 'P'), ('JPEG', 'CMYK'), ('WEBP', 'RGB')):
+            with self.subTest(format=format, mode=mode):
+                response = self.upload(self.image(format, mode=mode), 'my-secret-name.png')
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                self.assertRegex(self.stored().name, r'^profile_pics/[0-9a-f]{32}\.webp$')
+                self.assertEqual(Image.open(self.stored()).format, 'WEBP')
+
+    def test_hidden_content_and_metadata_are_dropped(self):
+        exif = Image.Exif()
+        exif[0x010E] = 'taken at home'
+        content = self.image('JPEG', exif=exif) + b'<script>alert(1)</script>'
+        self.assertEqual(self.upload(content).status_code, status.HTTP_200_OK)
+        with self.stored().open() as picture:
+            saved = picture.read()
+        self.assertNotIn(b'script', saved)
+        self.assertNotIn(b'taken at home', saved)
+
+    def test_orientation_is_applied_before_metadata_is_dropped(self):
+        exif = Image.Exif()
+        exif[0x0112] = 6  # rotated a quarter turn
+        self.upload(self.image('JPEG', size=(40, 20), exif=exif))
+        self.assertEqual(Image.open(self.stored()).size, (20, 40))
+
+    def test_large_pictures_are_scaled_down(self):
+        self.upload(self.image(size=(3000, 1500)))
+        self.assertEqual(Image.open(self.stored()).size, (1024, 512))
+
+    def test_other_files_are_rejected(self):
+        for name, content in (
+            ('x.gif', self.image('GIF')),
+            ('x.png', self.image('GIF')),
+            ('x.svg', b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>'),
+            ('x.png', b'<script>alert(1)</script>'),
+            ('x.png', self.image(size=(50, 50))[:60]),
+        ):
+            with self.subTest(name=name, content=content[:10]):
+                self.assert_rejected(self.upload(content, name))
+
+    def test_oversized_pictures_are_rejected(self):
+        with patch('users.fields.MAX_BYTES', 10):
+            self.assert_rejected(self.upload(self.image()))
+        with patch('users.fields.MAX_PIXELS', 10):  # small file, huge once decoded
+            self.assert_rejected(self.upload(self.image()))
+
+    def test_picture_can_be_removed(self):
+        self.upload(self.image())
+        response = self.client.patch('/api/auth/me/', {'profile_picture': None}, format='json')
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertFalse(self.stored())
 
 
 class ThrottleTests(AuthAPITestCase):

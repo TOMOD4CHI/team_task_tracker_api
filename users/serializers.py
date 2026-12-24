@@ -6,9 +6,9 @@ from rest_framework import serializers
 
 from mysite.serializers import PartialSaveSerializer
 
-User = get_user_model()
+from .fields import ProfilePictureField
 
-MAX_PICTURE_BYTES = 5 * 1024 * 1024
+User = get_user_model()
 
 
 class PublicUserSerializer(serializers.ModelSerializer):
@@ -21,15 +21,12 @@ class PublicUserSerializer(serializers.ModelSerializer):
 
 
 class ProfileSerializer(PartialSaveSerializer):
+    profile_picture = ProfilePictureField(required=False, allow_null=True)
+
     class Meta:
         model = User
         fields = ['id', 'username', 'email', 'first_name', 'last_name', 'profile_picture']
         read_only_fields = ['email']
-
-    def validate_profile_picture(self, picture):
-        if picture and picture.size > MAX_PICTURE_BYTES:
-            raise serializers.ValidationError('The picture must be 5 MB or smaller.')
-        return picture
 
 
 class RegisterSerializer(serializers.ModelSerializer):
