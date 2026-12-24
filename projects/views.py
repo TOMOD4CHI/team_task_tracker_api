@@ -45,6 +45,9 @@ class MembershipViewSet(viewsets.GenericViewSet):
             projects = projects.select_for_update()
         return get_object_or_404(projects, pk=self.kwargs['project_pk'])
 
+    def get_queryset(self):
+        return self.get_project().membership_set.select_related('user').order_by('id')
+
     def require_owner(self, project):
         if not project.is_owner(self.request.user):
             raise PermissionDenied('Only project owners can manage members.')
@@ -57,8 +60,7 @@ class MembershipViewSet(viewsets.GenericViewSet):
             raise ValidationError('A project must keep at least one owner.')
 
     def list(self, request, project_pk):
-        members = self.get_project().membership_set.select_related('user').order_by('id')
-        serializer = self.get_serializer(self.paginate_queryset(members), many=True)
+        serializer = self.get_serializer(self.paginate_queryset(self.get_queryset()), many=True)
         return self.get_paginated_response(serializer.data)
 
     def create(self, request, project_pk):
