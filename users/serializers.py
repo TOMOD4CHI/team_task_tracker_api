@@ -30,6 +30,13 @@ class ProfileSerializer(PartialSaveSerializer):
         read_only_fields = ['email']
 
 
+def check_password_strength(password, user, field):
+    try:
+        validate_password(password, user)
+    except DjangoValidationError as error:
+        raise serializers.ValidationError({field: error.messages})
+
+
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False)
 
@@ -46,10 +53,7 @@ class RegisterSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         # Checked here rather than per field: similarity needs the whole user.
         user = User(**{k: v for k, v in attrs.items() if k != 'password'})
-        try:
-            validate_password(attrs['password'], user)
-        except DjangoValidationError as error:
-            raise serializers.ValidationError({'password': error.messages})
+        check_password_strength(attrs['password'], user, 'password')
         return attrs
 
     @transaction.atomic
@@ -79,20 +83,55 @@ class EmailSerializer(serializers.Serializer):
     email = serializers.EmailField()
 
 
-class VerifyEmailSerializer(serializers.Serializer):
+class TokenSerializer(serializers.Serializer):
+    """Base for actions that need a token we sent by email."""
+
+    generator = None
+    token = serializers.CharField()
+
+    def validate(self, attrs):
+        attrs['user'] = tokens.get_user(attrs['token'], self.generator)
+        if attrs['user'] is None:
+            raise serializers.ValidationError({'token': ['This token is invalid or has expired.']})
+        return attrs
+
+
+class VerifyEmailSerializer(TokenSerializer):
     """Needs the password too.
 
     Otherwise, when an impostor registers someone's address, that person following
     the link would activate an account the impostor can log in to.
     """
 
-    token = serializers.CharField()
+    generator = tokens.email_verification
     password = serializers.CharField(trim_whitespace=False)
 
     def validate(self, attrs):
-        user = tokens.get_user(attrs['token'], tokens.email_verification)
-        if user is None:
-            raise serializers.ValidationError({'token': ['This token is invalid or has expired.']})
-        if not user.check_password(attrs['password']):
+        attrs = super().validate(attrs)
+        if not attrs['user'].check_password(attrs['password']):
             raise serializers.ValidationError({'password': ['Wrong password.']})
-        return {'user': user}
+        return attrs
+
+
+class ResetPasswordSerializer(TokenSerializer):
+    generator = tokens.password_reset
+    new_password = serializers.CharField(trim_whitespace=False)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        check_password_strength(attrs['new_password'], attrs['user'], 'new_password')
+        return attrs
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    current_password = serializers.CharField(trim_whitespace=False)
+    new_password = serializers.CharField(trim_whitespace=False)
+
+    def validate_current_password(self, value):
+        if not self.context['request'].user.check_password(value):
+            raise serializers.ValidationError('Wrong password.')
+        return value
+
+    def validate(self, attrs):
+        check_password_strength(attrs['new_password'], self.context['request'].user, 'new_password')
+        return attrs
