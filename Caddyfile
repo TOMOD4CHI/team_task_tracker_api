@@ -1,8 +1,22 @@
+{
+	# Caddy's error logs include request headers. It hides Authorization by itself, but
+	# the token of a WebSocket is in this one.
+	log {
+		format filter {
+			request>headers>Sec-Websocket-Protocol delete
+		}
+	}
+}
+
 {$DOMAIN} {
 	handle_path /media/* {
 		root * /srv/media
 		header X-Content-Type-Options nosniff
 		file_server
+	}
+
+	handle /ws/* {
+		reverse_proxy live:8001
 	}
 
 	handle {

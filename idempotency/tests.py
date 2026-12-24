@@ -1,6 +1,7 @@
 from datetime import timedelta
 from unittest.mock import patch
 
+from django.test import override_settings
 from django.utils import timezone
 from rest_framework import status
 
@@ -43,14 +44,16 @@ class IdempotentCreateTests(ProjectAPITestCase):
                 self.assertEqual(model.objects.count(), count)
 
     def test_retry_is_not_broadcast_again(self):
-        with (
-            patch('notifications.events.get_channel_layer') as layer,
-            patch('notifications.events.async_to_sync', lambda send: send),
-        ):
-            for _ in range(2):
-                with self.captureOnCommitCallbacks(execute=True):
-                    self.post()
-            self.assertEqual(layer.return_value.group_send.call_count, 1)
+        for live_service, send in ((False, 'send_to_channels'), (True, 'send_to_service')):
+            with (
+                self.subTest(send),
+                override_settings(LIVE_SERVICE=live_service),
+                patch(f'notifications.events.{send}') as send,
+            ):
+                for _ in range(2):
+                    with self.captureOnCommitCallbacks(execute=True):
+                        self.post(key=str(live_service))
+                self.assertEqual(send.call_count, 1)
 
     def test_without_a_key_or_with_another_key_creates_again(self):
         for key in (None, None, 'a', 'b'):
