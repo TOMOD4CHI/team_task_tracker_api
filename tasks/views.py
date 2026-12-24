@@ -4,6 +4,7 @@ from rest_framework import viewsets
 from rest_framework.filters import SearchFilter
 
 from mysite.filters import StableOrderingFilter
+from notifications.events import broadcast
 
 from .filters import TaskFilter
 from .models import Comment, Task
@@ -22,6 +23,19 @@ class TaskViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return Task.objects.filter(project__members=self.request.user).order_by('-created_at', '-id')
 
+    def perform_create(self, serializer):
+        task = serializer.save()
+        broadcast(task.project_id, 'task.created', serializer.data)
+
+    def perform_update(self, serializer):
+        task = serializer.save()
+        broadcast(task.project_id, 'task.updated', serializer.data)
+
+    def perform_destroy(self, task):
+        task_id = task.pk
+        task.delete()
+        broadcast(task.project_id, 'task.deleted', {'id': task_id})
+
 
 class CommentViewSet(viewsets.ModelViewSet):
     serializer_class = CommentSerializer
@@ -39,4 +53,18 @@ class CommentViewSet(viewsets.ModelViewSet):
         )
 
     def perform_create(self, serializer):
-        serializer.save(task=self.get_task(), author=self.request.user)
+        comment = serializer.save(task=self.get_task(), author=self.request.user)
+        self.broadcast('comment.created', comment, serializer.data)
+
+    def perform_update(self, serializer):
+        comment = serializer.save()
+        self.broadcast('comment.updated', comment, serializer.data)
+
+    def perform_destroy(self, comment):
+        comment_id = comment.pk
+        comment.delete()
+        self.broadcast('comment.deleted', comment, {'id': comment_id})
+
+    def broadcast(self, event, comment, data):
+        # The REST URL names the task; an event has to carry it.
+        broadcast(comment.task.project_id, event, {**data, 'task': comment.task_id})

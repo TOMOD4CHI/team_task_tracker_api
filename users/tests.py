@@ -4,6 +4,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
 from PIL import Image
 from rest_framework import status
 from rest_framework.authtoken.models import Token
@@ -14,6 +15,8 @@ User = get_user_model()
 PASSWORD = 'c0rrect-horse-battery'
 
 
+# In memory, so that clearing it never flushes a developer's Redis.
+@override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}})
 class AuthAPITestCase(APITestCase):
     def setUp(self):
         cache.clear()  # throttle counters outlive a test
