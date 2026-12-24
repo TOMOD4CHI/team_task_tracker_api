@@ -5,6 +5,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
 
+from idempotency.mixins import IdempotentCreateMixin
 from mysite.filters import StableOrderingFilter
 
 from .models import Membership, Project
@@ -12,7 +13,7 @@ from .permissions import IsProjectOwnerOrReadOnly
 from .serializers import AddMemberSerializer, MembershipSerializer, ProjectSerializer
 
 
-class ProjectViewSet(viewsets.ModelViewSet):
+class ProjectViewSet(IdempotentCreateMixin, viewsets.ModelViewSet):
     serializer_class = ProjectSerializer
     permission_classes = [*viewsets.ModelViewSet.permission_classes, IsProjectOwnerOrReadOnly]
     filter_backends = [SearchFilter, StableOrderingFilter]

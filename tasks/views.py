@@ -3,6 +3,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework import viewsets
 from rest_framework.filters import SearchFilter
 
+from idempotency.mixins import IdempotentCreateMixin
 from mysite.filters import StableOrderingFilter
 from notifications.events import broadcast
 
@@ -12,7 +13,7 @@ from .permissions import CommentPermission, OnlyProjectOwnerDeletes
 from .serializers import CommentSerializer, TaskSerializer
 
 
-class TaskViewSet(viewsets.ModelViewSet):
+class TaskViewSet(IdempotentCreateMixin, viewsets.ModelViewSet):
     serializer_class = TaskSerializer
     permission_classes = [*viewsets.ModelViewSet.permission_classes, OnlyProjectOwnerDeletes]
     filter_backends = [DjangoFilterBackend, SearchFilter, StableOrderingFilter]
@@ -37,7 +38,7 @@ class TaskViewSet(viewsets.ModelViewSet):
         broadcast(task.project_id, 'task.deleted', {'id': task_id})
 
 
-class CommentViewSet(viewsets.ModelViewSet):
+class CommentViewSet(IdempotentCreateMixin, viewsets.ModelViewSet):
     serializer_class = CommentSerializer
     permission_classes = [*viewsets.ModelViewSet.permission_classes, CommentPermission]
 
