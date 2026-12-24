@@ -13,6 +13,7 @@ class EmailVerificationTokenGenerator(PasswordResetTokenGenerator):
 
 
 email_verification = EmailVerificationTokenGenerator()
+password_reset = PasswordResetTokenGenerator()  # stops working once the password changes
 
 
 def make_token(user, generator):

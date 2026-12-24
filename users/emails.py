@@ -17,9 +17,22 @@ If it wasn't you, ignore this email.
 """
 
 
+PASSWORD_RESET = """\
+Someone asked to reset the password of the account with this email address.
+
+If it was you, choose a new password within 24 hours. This logs you out everywhere else.
+If it wasn't you, ignore this email. Your password stays the same.
+"""
+
+
 def send_verification(user):
     token = tokens.make_token(user, tokens.email_verification)
     _send(user, 'Confirm your email address', VERIFICATION, 'verify-email', token)
+
+
+def send_password_reset(user):
+    token = tokens.make_token(user, tokens.password_reset)
+    _send(user, 'Reset your password', PASSWORD_RESET, 'reset-password', token)
 
 
 def _send(user, subject, text, page, token):

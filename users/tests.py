@@ -207,6 +207,101 @@ class EmailVerificationTests(AuthAPITestCase):
         self.assertTrue(User.objects.create_superuser('root', 'r@example.com', PASSWORD).email_verified)
 
 
+NEW_PASSWORD = 'a-brand-new-passphrase'
+
+
+class PasswordTests(AuthAPITestCase):
+    def setUp(self):
+        super().setUp()
+        self.user = User.objects.create_user('ana', 'ana@example.com', PASSWORD, email_verified=True)
+        self.old_token = Token.objects.create(user=self.user).key
+
+    def request_reset(self, email='ana@example.com'):
+        return self.client.post('/api/auth/password/reset/', {'email': email})
+
+    def confirm(self, token=None, password=NEW_PASSWORD):
+        return self.client.post('/api/auth/password/reset/confirm/', {
+            'token': token or mailed_token(), 'new_password': password,
+        })
+
+    def change(self, current=PASSWORD, new=NEW_PASSWORD):
+        self.client.credentials(HTTP_AUTHORIZATION=f'Token {self.old_token}')
+        return self.client.post(
+            '/api/auth/password/change/', {'current_password': current, 'new_password': new},
+        )
+
+    def assert_password(self, password):
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(password))
+
+    def assert_replaced_login(self, response):
+        """The new password works, and whoever held the old token is out."""
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assert_password(NEW_PASSWORD)
+        self.assertEqual(Token.objects.get().key, response.data['token'])
+        self.assertNotEqual(response.data['token'], self.old_token)
+
+    def test_reset(self):
+        self.assertEqual(self.request_reset('ANA@example.com').status_code, status.HTTP_202_ACCEPTED)
+        token = mailed_token()
+        self.assert_replaced_login(self.confirm(token))
+        self.assertEqual(self.confirm(token, 'yet-another-one').status_code, status.HTTP_400_BAD_REQUEST)
+        self.assert_password(NEW_PASSWORD)
+
+    def test_reset_request_answers_the_same_for_everyone(self):
+        User.objects.create_user('gone', 'gone@example.com', PASSWORD, is_active=False)
+        answers = [self.request_reset(f'{name}@example.com') for name in ('ana', 'gone', 'nobody')]
+        self.assertEqual({a.status_code for a in answers}, {status.HTTP_202_ACCEPTED})
+        self.assertEqual(len({str(a.data) for a in answers}), 1)
+        self.assertEqual([m.to for m in mail.outbox], [['ana@example.com']])
+
+    def test_real_owner_can_take_back_an_address_from_an_impostor(self):
+        User.objects.filter(pk=self.user.pk).update(email_verified=False)
+        self.user.refresh_from_db()
+        verification = tokens.make_token(self.user, tokens.email_verification)
+        self.request_reset()
+        self.assert_replaced_login(self.confirm())
+        self.assertTrue(self.user.email_verified)
+        response = self.client.post(
+            '/api/auth/verify-email/', {'token': verification, 'password': PASSWORD},
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_verification_token_cannot_reset_a_password(self):
+        token = tokens.make_token(self.user, tokens.email_verification)
+        self.assertEqual(self.confirm(token).status_code, status.HTTP_400_BAD_REQUEST)
+        self.assert_password(PASSWORD)
+
+    def test_change(self):
+        self.assert_replaced_login(self.change())
+
+    def test_change_needs_the_current_password(self):
+        response = self.change(current='wrong')
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('current_password', response.data)
+        self.assert_password(PASSWORD)
+
+    def test_change_needs_a_login(self):
+        response = self.client.post('/api/auth/password/change/', {})
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_new_password_must_be_strong(self):
+        self.request_reset()
+        for response in (self.confirm(password='12345'), self.change(new='ana@example')):
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+            self.assertIn('new_password', response.data)
+        self.assert_password(PASSWORD)
+
+    def test_guessing_the_current_password_is_throttled(self):
+        codes = [self.change(current='wrong').status_code for _ in range(11)]
+        self.assertEqual(codes, [400] * 10 + [429])
+
+    @override_settings(FRONTEND_URL='https://app.example.com')
+    def test_email_links_to_the_frontend_when_there_is_one(self):
+        self.request_reset()
+        self.assertIn('https://app.example.com/reset-password#token=', mailed_token())
+
+
 @override_settings(STORAGES={
     **settings.STORAGES, 'default': {'BACKEND': 'django.core.files.storage.InMemoryStorage'},
 })
