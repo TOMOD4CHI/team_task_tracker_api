@@ -24,7 +24,7 @@ The roadmap for this project is to build:
 - [x] add authentication and authorization
 - [x] build the DRF API (paginated)
 - [ ] add filtering, search, and query optimization
-- [ ] add throttling and basic security checks
+- [x] add throttling and basic security checks
 - [ ] add one small real-time feature
 - [ ] finish with tests and documentation
 
@@ -32,11 +32,20 @@ The roadmap for this project is to build:
 
 ```bash
 pip install -r requirements.txt
+cp .env.example .env
 python manage.py migrate
 python manage.py runserver
 ```
 
 Run the tests with `python manage.py test --parallel`.
+
+## Configuration
+
+Settings come from environment variables or `.env`; `.env.example` describes each one.
+Without `DEBUG=True` the app runs in production mode: it requires `SECRET_KEY` and
+`ALLOWED_HOSTS`, redirects to HTTPS and uses secure cookies. Behind a reverse proxy,
+set `NUM_PROXIES` too, or the HTTPS redirect will loop. Check a deployment with
+`python manage.py check --deploy`.
 
 ## API
 
@@ -57,6 +66,19 @@ their email, including in the admin. List responses are paginated (`?page=2`, 20
 | `/api/tasks/{id}/` | GET, PUT, PATCH, DELETE | |
 | `/api/tasks/{id}/comments/` | GET, POST | |
 | `/api/tasks/{id}/comments/{comment_id}/` | GET, PUT, PATCH, DELETE | |
+
+### Rate limits
+
+| Requests | Limit |
+| --- | --- |
+| Login | 10 per minute per IP |
+| Register | 20 per hour per IP |
+| Other, signed in | 300 per minute per user |
+| Other, anonymous | 60 per minute per IP |
+
+Going over returns a 429 with a `Retry-After` header. Counters are kept per process, so
+configure a shared cache such as Redis when running several workers. The limits do not
+cover the admin login page.
 
 ### Permissions
 

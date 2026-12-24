@@ -5,6 +5,8 @@ from rest_framework import serializers
 
 User = get_user_model()
 
+MAX_PICTURE_BYTES = 5 * 1024 * 1024
+
 
 class PublicUserSerializer(serializers.ModelSerializer):
     """What fellow project members may see about a user."""
@@ -20,6 +22,11 @@ class ProfileSerializer(serializers.ModelSerializer):
         model = User
         fields = ['id', 'username', 'email', 'first_name', 'last_name', 'profile_picture']
         read_only_fields = ['email']
+
+    def validate_profile_picture(self, picture):
+        if picture and picture.size > MAX_PICTURE_BYTES:
+            raise serializers.ValidationError('The picture must be 5 MB or smaller.')
+        return picture
 
 
 class RegisterSerializer(serializers.ModelSerializer):
