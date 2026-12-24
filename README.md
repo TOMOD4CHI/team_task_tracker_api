@@ -14,6 +14,7 @@ The app is built around users, projects, tasks, and notifications. The current g
 - `projects/` - project and membership logic
 - `tasks/` - task management logic
 - `notifications/` - notification handling
+- `idempotency/` - safe retries for create requests
 - `media/` - uploaded files and media assets
 
 ## Roadmap
@@ -81,6 +82,16 @@ their email, including in the admin. List responses are paginated (`?page=2`, 20
 
 Parameters combine, and a leading `-` reverses the order. Without `ordering`, newest come
 first. For example: `/api/tasks/?project=1&completed=false&search=login&ordering=-updated_at`
+
+### Safe retries
+
+To retry a create without risking a duplicate, send the same `Idempotency-Key` header
+(any unique string, such as a UUID) each time. This works for projects, tasks and comments.
+
+- A retry returns the existing record with a 201 and `Idempotency-Replayed: true`, or a 404
+  if the record was deleted meanwhile.
+- Reusing a key for a different request returns a 422. A rejected request doesn't use it up.
+- Keys are private to each user and last 24 hours.
 
 ### Simultaneous changes
 
