@@ -1,6 +1,6 @@
 # DjangoRF
 
-Minimal Django project for a team task tracker with a planned real-time update flow.
+Minimal Django project for a team task tracker with a real-time update flow.
 
 ## Project
 
@@ -25,7 +25,7 @@ The roadmap for this project is to build:
 - [x] build the DRF API (paginated)
 - [x] add filtering, search, and query optimization
 - [x] add throttling and basic security checks
-- [ ] add one small real-time feature
+- [x] add one small real-time feature
 - [ ] finish with tests and documentation
 
 ## Setup
@@ -46,6 +46,10 @@ Without `DEBUG=True` the app runs in production mode: it requires `SECRET_KEY` a
 `ALLOWED_HOSTS`, redirects to HTTPS and uses secure cookies. Behind a reverse proxy,
 set `NUM_PROXIES` too, or the HTTPS redirect will loop. Check a deployment with
 `python manage.py check --deploy`.
+
+Live updates need an ASGI server, such as `daphne mysite.asgi:application`. When running
+several processes, set `REDIS_URL` so they share live updates and rate limits; the API then
+depends on Redis being up.
 
 ## API
 
@@ -78,6 +82,24 @@ their email, including in the admin. List responses are paginated (`?page=2`, 20
 Parameters combine, and a leading `-` reverses the order. Without `ordering`, newest come
 first. For example: `/api/tasks/?project=1&completed=false&search=login&ordering=-updated_at`
 
+### Live updates
+
+Project members can follow task and comment changes over a WebSocket at
+`/ws/projects/{id}/`. The token goes in the subprotocol list:
+
+```js
+const socket = new WebSocket(`wss://api.example.com/ws/projects/1/`, ['token', token])
+socket.onmessage = ({ data }) => console.log(JSON.parse(data))
+// { event: 'task.updated', data: { id: 7, title: 'Login', completed: true, ... } }
+```
+
+- Events are `created`, `updated` and `deleted`, for both `task` and `comment`.
+- `data` matches the REST response, and comments also carry their `task` id. Deletions only
+  carry ids. Deleting a task does not send an event for each of its comments.
+- Only changes made through the API are sent, not those made in the admin.
+- Missed events are not replayed, so reload over REST after reconnecting.
+- The socket closes with code 4403 at the next event after the user logs out or leaves.
+
 ### Rate limits
 
 | Requests | Limit |
@@ -87,9 +109,8 @@ first. For example: `/api/tasks/?project=1&completed=false&search=login&ordering
 | Other, signed in | 300 per minute per user |
 | Other, anonymous | 60 per minute per IP |
 
-Going over returns a 429 with a `Retry-After` header. Counters are kept per process, so
-configure a shared cache such as Redis when running several workers. The limits do not
-cover the admin login page.
+Going over returns a 429 with a `Retry-After` header. The limits do not cover the admin
+login page.
 
 ### Permissions
 
