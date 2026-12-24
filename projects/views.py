@@ -2,7 +2,10 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework import status, viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.filters import SearchFilter
 from rest_framework.response import Response
+
+from mysite.filters import StableOrderingFilter
 
 from .models import Membership, Project
 from .permissions import IsProjectOwnerOrReadOnly
@@ -12,6 +15,9 @@ from .serializers import AddMemberSerializer, MembershipSerializer, ProjectSeria
 class ProjectViewSet(viewsets.ModelViewSet):
     serializer_class = ProjectSerializer
     permission_classes = [*viewsets.ModelViewSet.permission_classes, IsProjectOwnerOrReadOnly]
+    filter_backends = [SearchFilter, StableOrderingFilter]
+    search_fields = ['title', 'description']
+    ordering_fields = ['title', 'created_at', 'updated_at']
 
     def get_queryset(self):
         return Project.objects.filter(members=self.request.user).order_by('-created_at', '-id')

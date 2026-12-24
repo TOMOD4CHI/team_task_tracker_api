@@ -70,6 +70,63 @@ class TaskTests(TaskAPITestCase):
         self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
 
 
+class TaskFilterTests(TaskAPITestCase):
+    def setUp(self):
+        super().setUp()
+        self.other = Project.objects.create(title='Other', description='x')
+        Membership.objects.create(user=self.owner, project=self.other, role='owner')
+        self.hidden = Project.objects.create(title='Hidden', description='x')
+        self.make('Write docs', completed=True)
+        self.make('Deploy', project=self.other, description='Ship the design')
+        self.make('Design secrets', project=self.hidden, responsible=self.outsider)
+
+    def make(self, title, **overrides):
+        return Task.objects.create(**{
+            'title': title, 'description': 'x', 'project': self.project,
+            'responsible': self.owner, **overrides,
+        })
+
+    def get(self, **params):
+        return self.as_user(self.owner).get('/api/tasks/', params)
+
+    def titles(self, **params):
+        return [task['title'] for task in self.get(**params).data['results']]
+
+    def test_filters(self):
+        for params, expected in (
+            ({}, ['Deploy', 'Write docs', 'Design']),
+            ({'project': self.project.pk}, ['Write docs', 'Design']),
+            ({'responsible': self.member.pk}, ['Design']),
+            ({'completed': 'true'}, ['Write docs']),
+            ({'completed': 'false', 'project': self.other.pk}, ['Deploy']),
+        ):
+            with self.subTest(params):
+                self.assertEqual(self.titles(**params), expected)
+
+    def test_search_covers_title_and_description_but_not_foreign_projects(self):
+        self.assertEqual(self.titles(search='design'), ['Deploy', 'Design'])
+
+    def test_ordering(self):
+        self.assertEqual(self.titles(ordering='title'), ['Deploy', 'Design', 'Write docs'])
+        self.assertEqual(self.titles(ordering='-title'), ['Write docs', 'Design', 'Deploy'])
+
+    def test_ordering_ties_are_stable_across_pages(self):
+        self.assertEqual(self.titles(ordering='completed'), ['Deploy', 'Design', 'Write docs'])
+
+    def test_hidden_project_looks_the_same_as_a_missing_one(self):
+        hidden, missing = self.get(project=self.hidden.pk), self.get(project=99999)
+        self.assertEqual(hidden.status_code, status.HTTP_200_OK)
+        self.assertEqual((hidden.status_code, hidden.data), (missing.status_code, missing.data))
+
+    def test_invalid_filter_value_is_rejected(self):
+        self.assertEqual(self.get(project='abc').status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_listing_does_not_query_per_task(self):
+        self.as_user(self.owner)
+        with self.assertNumQueries(2):  # count, tasks
+            self.client.get('/api/tasks/')
+
+
 class CommentTests(TaskAPITestCase):
     def setUp(self):
         super().setUp()
