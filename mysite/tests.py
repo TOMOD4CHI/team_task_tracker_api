@@ -17,6 +17,7 @@ NAMES = [
     'DEBUG', 'ALLOWED_HOSTS', 'CSRF_TRUSTED_ORIGINS', 'SECURE_SSL_REDIRECT',
     'SESSION_COOKIE_SECURE', 'CSRF_COOKIE_SECURE', 'SECURE_HSTS_SECONDS',
     'SECURE_PROXY_SSL_HEADER', 'CHANNEL_LAYERS', 'CACHES',
+    'MIDDLEWARE', 'STORAGES',
 ]
 SCRIPT = f"""
 import json
@@ -60,6 +61,17 @@ class EnvironmentSettingsTests(SimpleTestCase):
     def test_forwarded_protocol_is_only_trusted_behind_a_proxy(self):
         values = json.loads(self.load(SECRET_KEY='x', NUM_PROXIES='1').stdout)
         self.assertEqual(values['SECURE_PROXY_SSL_HEADER'], ['HTTP_X_FORWARDED_PROTO', 'https'])
+
+    def test_static_files_are_served_by_the_app_only_in_production(self):
+        production = json.loads(self.load(SECRET_KEY='x').stdout)
+        self.assertEqual(production['MIDDLEWARE'][:2], [
+            'django.middleware.security.SecurityMiddleware',
+            'whitenoise.middleware.WhiteNoiseMiddleware',
+        ])
+        self.assertIn('Manifest', production['STORAGES']['staticfiles']['BACKEND'])
+
+        # Needs no collectstatic during development.
+        self.assertNotIn('whitenoise', self.load(DEBUG='True').stdout)
 
     def test_debug_works_without_configuration_over_http(self):
         values = json.loads(self.load(DEBUG='True').stdout)

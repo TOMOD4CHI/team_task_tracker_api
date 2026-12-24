@@ -52,6 +52,28 @@ Live updates need an ASGI server, such as `daphne mysite.asgi:application`. When
 several processes, set `REDIS_URL` so they share live updates and rate limits; the API then
 depends on Redis being up.
 
+### Deploying
+
+Run these for every release, with the production settings in place:
+
+```bash
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py collectstatic --noinput
+daphne mysite.asgi:application
+```
+
+`collectstatic` is required: without it the admin and the browsable API fail in production.
+The app then serves CSS and JavaScript itself, but not uploaded profile pictures. Have the
+reverse proxy serve `media/` at `/media/`, for example with nginx:
+
+```nginx
+location /media/ {
+    alias /path/to/project/media/;
+    add_header X-Content-Type-Options nosniff;
+}
+```
+
 A Content Security Policy (`mysite/middleware.py`) lets browsers run only the project's own
 script files. Pages that load scripts, styles or images from elsewhere need it extended.
 
