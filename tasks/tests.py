@@ -53,6 +53,37 @@ class TaskTests(TaskAPITestCase):
             self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
             self.assertIn('responsible', response.data)
 
+    def test_browsable_form_only_offers_people_from_own_projects(self):
+        def offered(user, url):
+            page = self.as_user(user).get(url, HTTP_ACCEPT='text/html').content.decode()
+            return {u.username for u in (self.owner, self.member, self.outsider)
+                    if f'<option value="{u.pk}"' in page}
+
+        self.assertEqual(offered(self.outsider, '/api/tasks/'), set())
+        for url in ('/api/tasks/', self.task_url):
+            with self.subTest(url):
+                self.assertEqual(offered(self.member, url), {'owner', 'member'})
+
+    def test_outside_user_looks_the_same_as_a_missing_one(self):
+        self.as_user(self.member)
+        outside, missing = (
+            self.client.patch(self.task_url, {'responsible': pk}) for pk in (self.outsider.pk, 9999)
+        )
+        self.assertEqual(outside.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(outside.status_code, missing.status_code)
+        self.assertEqual(
+            str(outside.data).replace(str(self.outsider.pk), 'ID', 1),
+            str(missing.data).replace('9999', 'ID', 1),
+        )
+
+    def test_assignee_from_another_shared_project_is_rejected(self):
+        shared = Project.objects.create(title='Shared', description='x')
+        for user in (self.owner, self.outsider):
+            Membership.objects.create(user=user, project=shared)
+        response = self.as_user(self.owner).patch(self.task_url, {'responsible': self.outsider.pk})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('member of the project', str(response.data['responsible']))
+
     def test_task_of_departed_member_stays_editable(self):
         Membership.objects.filter(user=self.member).delete()
         response = self.as_user(self.owner).put(self.task_url, self.payload(completed=True))
