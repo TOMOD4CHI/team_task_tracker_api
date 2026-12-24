@@ -23,7 +23,7 @@ The roadmap for this project is to build:
 - [x] define the data model and relationships
 - [x] add authentication and authorization
 - [x] build the DRF API (paginated)
-- [ ] add filtering, search, and query optimization
+- [x] add filtering, search, and query optimization
 - [x] add throttling and basic security checks
 - [ ] add one small real-time feature
 - [ ] finish with tests and documentation
@@ -66,6 +66,17 @@ their email, including in the admin. List responses are paginated (`?page=2`, 20
 | `/api/tasks/{id}/` | GET, PUT, PATCH, DELETE | |
 | `/api/tasks/{id}/comments/` | GET, POST | |
 | `/api/tasks/{id}/comments/{comment_id}/` | GET, PUT, PATCH, DELETE | |
+
+### Filtering, search and ordering
+
+| Parameter | `/api/tasks/` | `/api/projects/` |
+| --- | --- | --- |
+| Filters | `project`, `responsible` (ids), `completed` (`true` or `false`) | |
+| `search` | title, description | title, description |
+| `ordering` | `title`, `completed`, `created_at`, `updated_at` | `title`, `created_at`, `updated_at` |
+
+Parameters combine, and a leading `-` reverses the order. Without `ordering`, newest come
+first. For example: `/api/tasks/?project=1&completed=false&search=login&ordering=-updated_at`
 
 ### Rate limits
 

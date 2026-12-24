@@ -46,6 +46,20 @@ class ProjectTests(ProjectAPITestCase):
         self.assertEqual(self.as_user(self.member).get('/api/projects/').data['count'], 1)
         self.assertEqual(self.as_user(self.outsider).get('/api/projects/').data['count'], 0)
 
+    def test_search_and_ordering(self):
+        blog = Project.objects.create(title='Blog', description='Company site')
+        Membership.objects.create(user=self.owner, project=blog, role='owner')
+        Project.objects.create(title='Site B', description='not mine')
+        self.as_user(self.owner)
+        for params, expected in (
+            ({'search': 'site'}, ['Blog', 'Site']),
+            ({'search': 'relaunch'}, ['Site']),
+            ({'ordering': '-title'}, ['Site', 'Blog']),
+        ):
+            with self.subTest(params):
+                results = self.client.get('/api/projects/', params).data['results']
+                self.assertEqual([p['title'] for p in results], expected)
+
     def test_outsider_gets_404(self):
         client = self.as_user(self.outsider)
         for call in (client.get, client.patch, client.delete):
