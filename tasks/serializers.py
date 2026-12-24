@@ -1,10 +1,14 @@
+from django.contrib.auth import get_user_model
+from django.db.models import Q
 from rest_framework import serializers
 
 from mysite.serializers import PartialSaveSerializer
-from projects.models import Project
+from projects.models import Membership, Project
 from users.serializers import PublicUserSerializer
 
 from .models import Comment, Task
+
+User = get_user_model()
 
 
 class TaskSerializer(PartialSaveSerializer):
@@ -17,8 +21,14 @@ class TaskSerializer(PartialSaveSerializer):
 
     def get_fields(self):
         fields = super().get_fields()
-        # Projects the user isn't in are reported as non-existent.
-        fields['project'].queryset = Project.objects.filter(members=self.context['request'].user)
+        # Anything outside the user's own projects is reported as non-existent, and
+        # stays out of the browsable API's dropdowns.
+        user = self.context['request'].user
+        fields['project'].queryset = Project.objects.filter(members=user)
+        visible = Q(pk__in=Membership.objects.filter(project__members=user).values('user'))
+        if isinstance(self.instance, Task):
+            visible |= Q(pk=self.instance.responsible_id)  # may have left the project
+        fields['responsible'].queryset = User.objects.filter(visible)
         return fields
 
     def validate_project(self, project):
