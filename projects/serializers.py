@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
+from mysite.serializers import PartialSaveSerializer
 from users.serializers import PublicUserSerializer
 
 from .models import Membership, Project
@@ -8,7 +9,7 @@ from .models import Membership, Project
 User = get_user_model()
 
 
-class ProjectSerializer(serializers.ModelSerializer):
+class ProjectSerializer(PartialSaveSerializer):
     class Meta:
         model = Project
         fields = ['id', 'title', 'description', 'created_at', 'updated_at']
