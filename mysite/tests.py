@@ -10,6 +10,9 @@ from django.test import SimpleTestCase
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+from projects.tests import ProjectAPITestCase
+from tasks.models import Comment, Task
+
 NAMES = [
     'DEBUG', 'ALLOWED_HOSTS', 'CSRF_TRUSTED_ORIGINS', 'SECURE_SSL_REDIRECT',
     'SESSION_COOKIE_SECURE', 'CSRF_COOKIE_SECURE', 'SECURE_HSTS_SECONDS',
@@ -85,3 +88,39 @@ class ConflictTests(APITestCase):
             response = self.client.post(url, data)
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
         self.assertEqual(get_user_model().objects.count(), 1)
+
+
+class BrowsableAPITests(ProjectAPITestCase):
+    """The HTML pages run code that JSON requests never reach."""
+
+    def test_every_page_renders(self):
+        task = Task.objects.create(
+            title='T', description='x', project=self.project, responsible=self.member,
+        )
+        comment = Comment.objects.create(task=task, author=self.member, content='hi')
+        task_url = f'/api/tasks/{task.pk}/'
+        project_urls = [
+            self.url, self.members_url, task_url,
+            f'{task_url}comments/', f'{task_url}comments/{comment.pk}/',
+        ]
+        cases = [
+            *((user, url, 200) for user in (self.owner, self.member) for url in (
+                '/api/auth/me/', '/api/projects/', '/api/tasks/', *project_urls,
+            )),
+            *((self.outsider, url, 404) for url in project_urls),
+            (self.owner, self.member_url(self.member), 405),
+            (self.owner, '/api/auth/login/', 405),
+        ]
+        for user, url, expected in cases:
+            with self.subTest(user=user.username, url=url):
+                response = self.as_user(user).get(url, HTTP_ACCEPT='text/html')
+                self.assertEqual(response.status_code, expected)
+                self.assertContains(response, '<html', status_code=expected)
+
+    def test_members_page_shows_the_outcome_of_a_form(self):
+        for email, expected in ((self.outsider.email, 201), ('nobody@example.com', 400)):
+            with self.subTest(email):
+                response = self.as_user(self.owner).post(
+                    self.members_url, {'email': email}, HTTP_ACCEPT='text/html',
+                )
+                self.assertEqual(response.status_code, expected)
