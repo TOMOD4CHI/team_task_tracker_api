@@ -52,6 +52,9 @@ Live updates need an ASGI server, such as `daphne mysite.asgi:application`. When
 several processes, set `REDIS_URL` so they share live updates and rate limits; the API then
 depends on Redis being up.
 
+A Content Security Policy (`mysite/middleware.py`) lets browsers run only the project's own
+script files. Pages that load scripts, styles or images from elsewhere need it extended.
+
 ## API
 
 Send the token from register or login as `Authorization: Token <token>`. Users log in with

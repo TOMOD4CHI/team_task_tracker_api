@@ -124,3 +124,12 @@ class BrowsableAPITests(ProjectAPITestCase):
                     self.members_url, {'email': email}, HTTP_ACCEPT='text/html',
                 )
                 self.assertEqual(response.status_code, expected)
+
+
+class ContentSecurityPolicyTests(APITestCase):
+    def test_every_response_forbids_inline_and_foreign_scripts(self):
+        for url in ('/api/projects/', '/admin/login/', '/missing/'):
+            with self.subTest(url):
+                policy = self.client.get(url).headers['Content-Security-Policy']
+                self.assertIn("default-src 'self'", policy)
+                self.assertIn("script-src 'self'", policy.split('; '))
