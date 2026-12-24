@@ -52,6 +52,19 @@ Live updates need an ASGI server, such as `daphne mysite.asgi:application`. When
 several processes, set `REDIS_URL` so they share live updates and rate limits; the API then
 depends on Redis being up.
 
+### Database
+
+Development uses SQLite in `db.sqlite3` unless `DATABASE_URL` is set. Use PostgreSQL in
+production:
+
+```
+DATABASE_URL=postgres://user:password@host:5432/tracker?sslmode=require
+```
+
+The database has to exist already; `python manage.py migrate` then creates the tables.
+Switching does not copy existing data. Running the tests against PostgreSQL needs a user
+that may create databases.
+
 ### Deploying
 
 Run these for every release, with the production settings in place:

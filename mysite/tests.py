@@ -17,12 +17,12 @@ NAMES = [
     'DEBUG', 'ALLOWED_HOSTS', 'CSRF_TRUSTED_ORIGINS', 'SECURE_SSL_REDIRECT',
     'SESSION_COOKIE_SECURE', 'CSRF_COOKIE_SECURE', 'SECURE_HSTS_SECONDS',
     'SECURE_PROXY_SSL_HEADER', 'CHANNEL_LAYERS', 'CACHES',
-    'MIDDLEWARE', 'STORAGES',
+    'MIDDLEWARE', 'STORAGES', 'DATABASES',
 ]
 SCRIPT = f"""
 import json
 from mysite import settings
-print(json.dumps({{name: getattr(settings, name, None) for name in {NAMES}}}))
+print(json.dumps({{name: getattr(settings, name, None) for name in {NAMES}}}, default=str))
 """
 
 
@@ -33,7 +33,8 @@ class EnvironmentSettingsTests(SimpleTestCase):
         # Blank values rather than missing ones, so a local .env can't fill them in.
         blank = dict.fromkeys(
             ['SECRET_KEY', 'DEBUG', 'ALLOWED_HOSTS', 'CSRF_TRUSTED_ORIGINS',
-             'NUM_PROXIES', 'SECURE_HSTS_SECONDS', 'REDIS_URL'], '',
+             'NUM_PROXIES', 'SECURE_HSTS_SECONDS', 'REDIS_URL',
+             'DATABASE_URL'], '',
         )
         return subprocess.run(
             [sys.executable, '-c', SCRIPT], cwd=settings.BASE_DIR,
@@ -61,6 +62,20 @@ class EnvironmentSettingsTests(SimpleTestCase):
     def test_forwarded_protocol_is_only_trusted_behind_a_proxy(self):
         values = json.loads(self.load(SECRET_KEY='x', NUM_PROXIES='1').stdout)
         self.assertEqual(values['SECURE_PROXY_SSL_HEADER'], ['HTTP_X_FORWARDED_PROTO', 'https'])
+
+    def test_database_url_selects_the_database(self):
+        def database(**env):
+            return json.loads(self.load(DEBUG='True', **env).stdout)['DATABASES']['default']
+
+        self.assertEqual(database()['ENGINE'], 'django.db.backends.sqlite3')
+
+        postgres = database(DATABASE_URL='postgres://ana:p%40ss@db:5433/tracker?sslmode=require')
+        self.assertEqual(postgres['ENGINE'], 'django.db.backends.postgresql')
+        self.assertEqual(
+            [postgres[name] for name in ('USER', 'PASSWORD', 'HOST', 'PORT', 'NAME')],
+            ['ana', 'p@ss', 'db', 5433, 'tracker'],
+        )
+        self.assertEqual(postgres['OPTIONS'], {'sslmode': 'require'})
 
     def test_static_files_are_served_by_the_app_only_in_production(self):
         production = json.loads(self.load(SECRET_KEY='x').stdout)
