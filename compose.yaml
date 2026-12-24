@@ -1,0 +1,45 @@
+# Development: docker compose up
+# For production, see compose.prod.yaml.
+
+services:
+  web:
+    build: .
+    command: sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"
+    init: true
+    environment:
+      DEBUG: "True"
+      DATABASE_URL: postgres://tracker:tracker@db:5432/tracker
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - .:/app  # the server restarts when you edit the code
+    user: "${UID:-1000}:${GID:-1000}"  # so files it creates belong to you
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: tracker
+      POSTGRES_PASSWORD: tracker
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the temporary server that first sets up the database has none.
+      test: pg_isready -h 127.0.0.1 -U tracker
+      interval: 2s
+      retries: 30
+
+  redis:
+    image: redis:8-alpine
+    healthcheck:
+      test: redis-cli ping
+      interval: 2s
+      retries: 30
+
+volumes:
+  db:

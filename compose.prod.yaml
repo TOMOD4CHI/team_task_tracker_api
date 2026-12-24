@@ -1,0 +1,93 @@
+# Production, on one server. Settings come from .env.production:
+#   docker compose --env-file .env.production -f compose.prod.yaml up -d --build
+
+name: tracker-production
+
+x-app: &app
+  build: .
+  image: team-task-tracker
+  environment:
+    SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env.production}
+    ALLOWED_HOSTS: ${DOMAIN:?Set DOMAIN in .env.production}
+    CSRF_TRUSTED_ORIGINS: https://${DOMAIN}
+    NUM_PROXIES: 1
+    DATABASE_URL: postgres://tracker:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}@db:5432/tracker
+    REDIS_URL: redis://redis:6379/0
+    SECURE_HSTS_SECONDS:
+    EMAIL_HOST:
+    EMAIL_PORT:
+    EMAIL_HOST_USER:
+    EMAIL_HOST_PASSWORD:
+    DEFAULT_FROM_EMAIL:
+    FRONTEND_URL:
+
+services:
+  # Updates the tables once per release, before any web container starts.
+  migrate:
+    <<: *app
+    command: python manage.py migrate
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    init: true
+    restart: unless-stopped
+    volumes:
+      - media:/app/media
+    healthcheck:
+      test: python -c "import socket; socket.create_connection(('127.0.0.1', 8000), 2)"
+      interval: 5s
+      retries: 12
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  # Gets HTTPS certificates by itself, and is the only service reachable from outside.
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      DOMAIN:
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - media:/srv/media:ro
+      - caddy:/data  # certificates; losing them means requesting new ones
+    depends_on:
+      web:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: tracker
+      POSTGRES_PASSWORD:
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: the temporary server that first sets up the database has none.
+      test: pg_isready -h 127.0.0.1 -U tracker
+      interval: 2s
+      retries: 30
+
+  # Holds only short-lived data, so nothing is kept.
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    command: redis-server --save "" --appendonly no
+    healthcheck:
+      test: redis-cli ping
+      interval: 2s
+      retries: 30
+
+volumes:
+  db:
+  media:
+  caddy:

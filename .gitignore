@@ -4,3 +4,5 @@ media
 __pycache__/
 *.pyc
 staticfiles/
+.env.production
+.venv/
