@@ -16,7 +16,27 @@ WebSockets. Built with Django, Django REST Framework and Channels.
 
 ## Getting started
 
-Needs Python 3.12 or newer. Development uses SQLite and needs no other services.
+### With Docker
+
+Starts the app with PostgreSQL and Redis. The server restarts when you edit the code.
+
+```bash
+docker compose up --build
+```
+
+Then create an admin account in a second terminal:
+
+```bash
+docker compose exec web python manage.py createsuperuser
+```
+
+`docker compose down` stops everything and keeps the data; adding `-v` deletes the data too.
+On Linux, if your user id isn't 1000, start it with
+`env UID=$(id -u) GID=$(id -g) docker compose up --build`.
+
+### Without Docker
+
+Needs Python 3.12 or newer. Uses SQLite and needs no other services.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -27,8 +47,8 @@ python manage.py createsuperuser
 python manage.py runserver
 ```
 
-The admin is at http://localhost:8000/admin/. Log in there with your email, and you can also
-browse the API at http://localhost:8000/api/projects/.
+Either way, the admin is at http://localhost:8000/admin/. Log in there with your email, and
+you can also browse the API at http://localhost:8000/api/projects/.
 
 ### A first request
 
@@ -57,6 +77,12 @@ curl localhost:8000/api/projects/ -H "Authorization: Token LOGIN_TOKEN" \
 
 ```bash
 python manage.py test --parallel
+```
+
+With Docker, this runs them on PostgreSQL:
+
+```bash
+docker compose exec web python manage.py test --parallel
 ```
 
 ## Structure
@@ -94,7 +120,43 @@ The database has to exist already; `python manage.py migrate` then creates the t
 Switching does not copy existing data. Running the tests against PostgreSQL needs a user
 that may create databases.
 
-### Deploying
+### Deploying with Docker
+
+`compose.prod.yaml` runs everything on one server: the app, PostgreSQL, Redis, and Caddy,
+which gets HTTPS certificates by itself and serves uploaded pictures. Point your domain at
+the server, open ports 80 and 443, and fill in the settings:
+
+```bash
+cp .env.production.example .env.production
+```
+
+Start it, and run the same command again to deploy a new version. It updates the database
+tables first, and the site is briefly unavailable while the app restarts:
+
+```bash
+docker compose --env-file .env.production -f compose.prod.yaml up -d --build
+```
+
+Create the first admin account:
+
+```bash
+docker compose --env-file .env.production -f compose.prod.yaml exec web python manage.py createsuperuser
+```
+
+To try it on your own machine first, set `DOMAIN=localhost` and accept the browser's warning
+about the self-signed certificate.
+
+- **More capacity:** add `--scale web=3` to the `up` command.
+- **Logs:** use `logs -f web` in place of `up -d --build`.
+- **Database password:** `POSTGRES_PASSWORD` only applies when the database is first created.
+- **Backups:** nothing is backed up for you. This saves the database; uploaded pictures are in
+  the `media` volume:
+
+```bash
+docker compose --env-file .env.production -f compose.prod.yaml exec -T db pg_dump -U tracker tracker > backup.sql
+```
+
+### Deploying without Docker
 
 Production needs at least `SECRET_KEY`, `ALLOWED_HOSTS`, `DATABASE_URL` and the `EMAIL_*`
 settings, since users can't log in until they verify their email. Then, for every release:
@@ -108,14 +170,7 @@ daphne mysite.asgi:application
 
 `collectstatic` is required: without it the admin and the browsable API fail in production.
 The app then serves CSS and JavaScript itself, but not uploaded profile pictures. Have the
-reverse proxy serve `media/` at `/media/`, for example with nginx:
-
-```nginx
-location /media/ {
-    alias /path/to/project/media/;
-    add_header X-Content-Type-Options nosniff;
-}
-```
+reverse proxy serve `media/` at `/media/`, as the `Caddyfile` does.
 
 A Content Security Policy (`mysite/middleware.py`) lets browsers run only the project's own
 script files. Pages that load scripts, styles or images from elsewhere need it extended.

@@ -168,7 +168,7 @@ class BrandingTests(ProjectAPITestCase):
         self.client.force_login(admin)
         for url in (
             '/api/projects/', '/api/auth/login/', '/admin/', '/admin/tasks/task/',
-            '/admin/tasks/task/add/', '/admin/users/customuser/1/password/',
+            '/admin/tasks/task/add/', f'/admin/users/customuser/{admin.pk}/password/',
         ):
             with self.subTest(url):
                 page = self.client.get(url, HTTP_ACCEPT='text/html').content.decode()
