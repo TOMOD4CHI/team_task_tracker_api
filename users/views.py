@@ -59,8 +59,9 @@ class RegisterView(PublicAuthView):
     throttle_scope = 'register'
 
     def respond(self, serializer):
-        user = serializer.save()
-        emails.send_verification(user)
+        with emails.atomic_with_email():
+            user = serializer.save()
+            emails.send_verification(user)
         return Response({'user': self.profile(user)}, status=status.HTTP_201_CREATED)
 
 

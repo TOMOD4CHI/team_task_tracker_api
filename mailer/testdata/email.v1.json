@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "0b8f7c1e-52a4-4a4c-9a55-3f1d7a1f6c11",
+  "to": "ana@example.com",
+  "subject": "Confirm your email address",
+  "text": "Someone registered an account with this email address.\n",
+  "expires_at": "2030-01-02T03:04:05Z"
+}

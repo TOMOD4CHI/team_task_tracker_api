@@ -31,7 +31,11 @@ def env_list(name):
     return [item.strip() for item in os.environ.get(name, '').split(',') if item.strip()]
 
 
-DEBUG = os.environ.get('DEBUG', '').strip().lower() in ('1', 'true', 'yes', 'on')
+def env_bool(name):
+    return os.environ.get(name, '').strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+DEBUG = env_bool('DEBUG')
 
 SECRET_KEY = os.environ.get('SECRET_KEY', '')
 if not SECRET_KEY:
@@ -76,6 +80,7 @@ INSTALLED_APPS = [
     'tasks',
     'notifications',
     'idempotency',
+    'outbox',
 ]
 
 MIDDLEWARE = [
@@ -206,6 +211,12 @@ EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
 EMAIL_USE_TLS = True
 EMAIL_TIMEOUT = 10
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL') or 'webmaster@localhost'
+
+# Hands emails to the Go service in mailer/ instead of sending them during the
+# request. Needs relay_outbox and the mailer to be running.
+EMAIL_SERVICE = env_bool('EMAIL_SERVICE')
+if EMAIL_SERVICE and not REDIS_URL:
+    raise ImproperlyConfigured('EMAIL_SERVICE needs REDIS_URL.')
 
 # Emails link here when set, and otherwise only contain the token.
 FRONTEND_URL = os.environ.get('FRONTEND_URL', '').rstrip('/')
